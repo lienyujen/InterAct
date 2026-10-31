@@ -39,7 +39,7 @@ export function QRCodePanel({ joinUrl, onClose, onMinimize, qrInteractionProps }
         )}
       </div>
       <div className="qr-box" {...qrInteractionProps}>
-        <QRCodeSVG marginSize={2} value={joinUrl} size={172} />
+        <QRCodeSVG marginSize={2} value={joinUrl} size={240} />
       </div>
       <p className="join-url" title={joinUrl}>{joinUrl}</p>
     </section>
