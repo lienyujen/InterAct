@@ -3,6 +3,7 @@ import type { Participant, QuestionAnalysis, SessionAnalysis, SessionMetrics, Se
 import { badgeText, buzzerWinsFrom, participationRows } from './participation'
 import { matchRoster } from './classRoster'
 import { ratingStats } from './rating'
+import { writtenGradeLabels } from './writtenGrades'
 
 // A sliced 排序題 answers with image URLs. A spreadsheet column of storage paths
 // is unreadable and enormous; the count and the fact it was ordered is the part
@@ -458,29 +459,37 @@ export async function exportSessionReport(data: SessionReportData, analysis: Ses
 
   const questionNumber = new Map(data.questions.map((question, index) => [question.id, index + 1]))
   const questionById = new Map(data.questions.map((question) => [question.id, question]))
+  const writtenGradeByAnswer = new Map(data.writtenGrades.map((grade) => [grade.answer_id, grade]))
   const quizItemById = new Map(data.customQuizResults.items.map((item) => [item.id, item]))
   const quizAttemptById = new Map(data.customQuizResults.attempts.map((attempt) => [attempt.id, attempt]))
   const answers = workbook.addWorksheet('答案')
   answers.columns = [
     { header: '題次', key: 'questionNumber', width: 8 },
     { header: '題型', key: 'questionType', width: 14 },
+    { header: '作答輪次', key: 'round', width: 10 },
     { header: '姓名', key: 'participantName', width: 20 },
     { header: '選項答案', key: 'answerValue', width: 16 },
     { header: '文字答案', key: 'answerText', width: 55 },
     { header: '正確性', key: 'correctness', width: 14 },
     { header: '得分', key: 'score', width: 12 },
+    { header: '評分狀態', key: 'gradingStatus', width: 15 },
     { header: 'AI 回饋', key: 'feedback', width: 55 },
     { header: '送出時間', key: 'submittedAt', width: 22 },
   ]
   for (const answer of data.answers) {
     const question = questionById.get(answer.question_id)
+    const grade = writtenGradeByAnswer.get(answer.id)
     answers.addRow({
       questionNumber: questionNumber.get(answer.question_id) || '',
       questionType: question ? questionTypeLabels[question.type] : '',
+      round: answer.round,
       participantName: answer.participant_name,
       answerValue: sequenceText(answer.answer_values) || answer.answer_value || '',
       answerText: answer.answer_text || '',
-      correctness: answer.is_correct === null ? '未判定' : answer.is_correct ? '正確' : '錯誤',
+      correctness: question?.written_grading ? '' : answer.is_correct === null ? '未判定' : answer.is_correct ? '正確' : '錯誤',
+      score: grade?.score != null ? `${grade.score}/100` : '',
+      gradingStatus: grade ? writtenGradeLabels[grade.status] : question?.written_grading ? '尚無評分' : '',
+      feedback: grade?.feedback || grade?.feedback_en || '',
       submittedAt: formatDate(answer.submitted_at),
     })
   }

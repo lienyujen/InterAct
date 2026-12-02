@@ -284,15 +284,27 @@ Deno.serve(async (req) => {
       : null
     if (!keyRecord && !owner) return jsonResponse({ message: '講者權限驗證失敗。' }, 403)
 
-    if (action === 'get_written_grades' || action === 'review_written_grade' || action === 'retry_written_grade') {
-      if (!validUuid(input.questionId)) return jsonResponse({ message: '題目資料格式不正確。' }, 400)
-      if (action === 'get_written_grades') {
-        const { data, error } = await supabase.from('written_answer_grades')
-          .select(`${writtenGradeColumns},answers!inner(id)`)
-          .eq('answers.session_id', sessionId).eq('answers.question_id', input.questionId)
-        if (error) throw error
-        return jsonResponse({ grades: data.map(({ answers: _answer, ...grade }) => writtenGradeStatus(grade)) })
+    if (action === 'get_written_grades' || action === 'get_session_written_grades') {
+      if (action === 'get_written_grades' && !validUuid(input.questionId)) {
+        return jsonResponse({ message: '題目資料格式不正確。' }, 400)
       }
+      const pageSize = 500
+      const grades = []
+      for (let start = 0; ; start += pageSize) {
+        let query = supabase.from('written_answer_grades')
+          .select(`${writtenGradeColumns},answers!inner(id)`)
+          .eq('answers.session_id', sessionId)
+        if (action === 'get_written_grades') query = query.eq('answers.question_id', input.questionId)
+        const { data, error } = await query.order('answer_id').range(start, start + pageSize - 1)
+        if (error) throw error
+        grades.push(...data.map(({ answers: _answer, ...grade }) => writtenGradeStatus(grade)))
+        if (data.length < pageSize) break
+      }
+      return jsonResponse({ grades })
+    }
+
+    if (action === 'review_written_grade' || action === 'retry_written_grade') {
+      if (!validUuid(input.questionId)) return jsonResponse({ message: '題目資料格式不正確。' }, 400)
       if (!validUuid(input.answerId)) return jsonResponse({ message: '作答資料格式不正確。' }, 400)
       const { data: answer, error: answerError } = await supabase.from('answers').select('id')
         .eq('session_id', sessionId).eq('question_id', input.questionId).eq('id', input.answerId).maybeSingle()

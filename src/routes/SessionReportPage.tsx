@@ -4,7 +4,8 @@ import { getReportCredentials } from '../lib/presenterAuth'
 import { getRoster, getSessionRosterId } from '../lib/classRoster'
 import { useSessionReportBack } from '../lib/sessionReportNavigation'
 import { requireSupabase } from '../lib/supabase'
-import type { AiSummary, Answer, BoardPost, AudioResponse, CaptionSegment, ExitTicket, Message, Participant, ParticipantPoint, Question, Screenshot, Session, SessionAnalysis, SessionCustomQuizResults, SessionMetrics, SessionEvent, SessionReportData, SharedContent, FileResponse } from '../types'
+import { writtenGradeLabels } from '../lib/writtenGrades'
+import type { AiSummary, Answer, BoardPost, AudioResponse, CaptionSegment, ExitTicket, Message, Participant, ParticipantPoint, Question, Screenshot, Session, SessionAnalysis, SessionCustomQuizResults, SessionMetrics, SessionEvent, SessionReportData, SharedContent, FileResponse, WrittenGrade } from '../types'
 import { useParams, useSearchParams } from 'react-router-dom'
 
 const PAGE_SIZE = 1000
@@ -124,7 +125,7 @@ export function SessionReportPage() {
       fetchAllRows<ParticipantPoint>('participant_points', sessionId, 'created_at'),
     ])
 
-    const [recordingResult, customQuizResult, fileResult, boardResult] = await Promise.all([
+    const [recordingResult, customQuizResult, fileResult, boardResult, writtenGradeResult] = await Promise.all([
       supabase.functions.invoke('presenter-action', {
         body: { action: 'get_session_recording_results', ...credentials },
       }),
@@ -142,11 +143,17 @@ export function SessionReportPage() {
       supabase.functions.invoke('presenter-action', {
         body: { action: 'get_session_board_posts', ...credentials },
       }),
+      questions.some((question) => question.written_grading)
+        ? supabase.functions.invoke<{ grades: WrittenGrade[] }>('presenter-action', {
+          body: { action: 'get_session_written_grades', ...credentials },
+        })
+        : null,
     ])
     if (recordingResult.error) throw new Error(await edgeFunctionMessage(recordingResult.error))
     if (customQuizResult.error) throw new Error(await edgeFunctionMessage(customQuizResult.error))
     if (fileResult.error) throw new Error(await edgeFunctionMessage(fileResult.error))
     if (boardResult.error) throw new Error(await edgeFunctionMessage(boardResult.error))
+    if (writtenGradeResult?.error) throw new Error(await edgeFunctionMessage(writtenGradeResult.error))
 
     // The class list never reaches the database, so the report picks it up from
     // this computer. Without it the absent students simply do not appear, which
@@ -166,6 +173,7 @@ export function SessionReportPage() {
       screenshots,
       questions,
       answers,
+      writtenGrades: writtenGradeResult?.data?.grades || [],
       audioResponses: (recordingResult.data?.responses || []) as AudioResponse[],
       fileResponses: (fileResult.data?.responses || []) as FileResponse[],
       customQuizResults: customQuizResult.data as SessionCustomQuizResults,
@@ -244,9 +252,18 @@ export function SessionReportPage() {
     () => new Map((reportData?.questions || []).map((question, index) => [question.id, {
       number: index + 1,
       type: questionTypeLabels[question.type],
+      prompt: question.prompt_text || question.title,
+      writtenGrading: question.written_grading,
     }])),
     [reportData?.questions],
   )
+
+  const writtenSubmissions = useMemo(() => {
+    const grades = new Map((reportData?.writtenGrades || []).map((grade) => [grade.answer_id, grade]))
+    return (reportData?.answers || [])
+      .filter((answer) => questionMeta.get(answer.question_id)?.writtenGrading)
+      .map((answer) => ({ answer, grade: grades.get(answer.id) }))
+  }, [questionMeta, reportData?.answers, reportData?.writtenGrades])
 
   // One row per student per question, the way the mark itself was made.
   const uploadSubmissions = useMemo(() => {
@@ -402,6 +419,33 @@ export function SessionReportPage() {
           </div>
         ) : <p className="muted">本場次沒有派送文字或連結。</p>}
       </section>
+
+      {writtenSubmissions.length > 0 && (
+        <section className="report-section">
+          <h2>問答題 AI 評分</h2>
+          <div className="report-table-wrap">
+            <table className="report-table">
+              <thead><tr><th>題次／題目</th><th>輪次</th><th>姓名</th><th>原始答案</th><th>評分狀態</th><th>分數</th><th>AI 回饋</th></tr></thead>
+              <tbody>
+                {writtenSubmissions.map(({ answer, grade }) => {
+                  const meta = questionMeta.get(answer.question_id)
+                  return (
+                    <tr key={answer.id}>
+                      <td>{meta ? `${meta.number}．${meta.prompt}` : '—'}</td>
+                      <td>{answer.round}</td>
+                      <td>{answer.participant_name}</td>
+                      <td>{answer.answer_text || '—'}</td>
+                      <td>{grade ? writtenGradeLabels[grade.status] : '尚無評分'}</td>
+                      <td>{grade?.score != null ? `${grade.score}/100` : '—'}</td>
+                      <td>{grade?.feedback || grade?.feedback_en || '—'}</td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
 
       <section className="report-section">
         <h2>錄音評測</h2>

@@ -1,11 +1,9 @@
 import { useEffect, useState } from 'react'
-import { downloadCsv } from '../lib/csv'
 import { edgeFunctionErrorMessage } from '../lib/functionErrors'
 import { getPresenterToken } from '../lib/presenterAuth'
 import { requireSupabase } from '../lib/supabase'
+import { writtenGradeLabels } from '../lib/writtenGrades'
 import type { Answer, Question, WrittenGrade } from '../types'
-
-const gradeLabels = { pending: '評分中', failed: '待覆核', graded: 'AI 已評分', reviewed: '教師已覆核' }
 
 export function WrittenQuestionResults({ answers, anonymousEnabled, question }: {
   answers: Answer[]
@@ -17,7 +15,6 @@ export function WrittenQuestionResults({ answers, anonymousEnabled, question }: 
   const [actionError, setActionError] = useState('')
   const [busy, setBusy] = useState(false)
   const [refresh, setRefresh] = useState(0)
-  const [loading, setLoading] = useState(true)
   const { id: questionId, session_id: sessionId } = question
   const answerCount = answers.length
 
@@ -40,7 +37,6 @@ export function WrittenQuestionResults({ answers, anonymousEnabled, question }: 
         if (error || !Array.isArray(data?.grades)) throw error || new Error('Missing written grades')
         const next = data.grades as WrittenGrade[]
         setGrades(Object.fromEntries(next.map((grade) => [grade.answer_id, grade])))
-        setLoading(next.length < answerCount)
         setLoadError(false)
         if (next.length < answerCount || next.some((grade) => grade.status === 'pending')) timer = window.setTimeout(load, 3_000)
       } catch {
@@ -75,21 +71,8 @@ export function WrittenQuestionResults({ answers, anonymousEnabled, question }: 
 
   const nameFor = (answer: Answer, index: number) => anonymousEnabled ? `匿名回答 ${index + 1}` : answer.participant_name
 
-  function exportGrades() {
-    downloadCsv('InterAct-問答評分.csv', answers.map((answer, index) => ({
-      學員: nameFor(answer, index),
-      題目: question.prompt_text || question.title,
-      輪次: answer.round,
-      答案: answer.answer_text,
-      分數: grades[answer.id]?.score,
-      回饋: grades[answer.id]?.feedback,
-      評分狀態: grades[answer.id] ? gradeLabels[grades[answer.id].status] : '',
-    })))
-  }
-
   return (
     <>
-      {!!answerCount && <button disabled={loading || loadError || answers.some((answer) => !grades[answer.id])} onClick={exportGrades} type="button">匯出問答評分 CSV</button>}
       {loadError && <p className="muted" role="status">正在重新取得評分…</p>}
       {actionError && <p className="error" role="alert">{actionError}</p>}
       <div className="answer-list">
@@ -99,7 +82,7 @@ export function WrittenQuestionResults({ answers, anonymousEnabled, question }: 
             <article className="answer-item" key={answer.id}>
               <strong>{nameFor(answer, index)}</strong>
               <p>{answer.answer_text}</p>
-              <p className="muted">{grade ? gradeLabels[grade.status] : '載入評分中'}{grade?.score != null ? ` · ${grade.score}/100` : ''}</p>
+              <p className="muted">{grade ? writtenGradeLabels[grade.status] : '載入評分中'}{grade?.score != null ? ` · ${grade.score}/100` : ''}</p>
               {grade?.feedback && <p>{grade.feedback}</p>}
               {grade?.status === 'failed' && <button disabled={busy} onClick={() => void updateGrade(answer.id)} type="button">重新評分</button>}
               {grade && grade.status !== 'pending' && (

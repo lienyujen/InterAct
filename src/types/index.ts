@@ -523,6 +523,7 @@ export type SessionReportData = {
   screenshots: Screenshot[]
   questions: Question[]
   answers: Answer[]
+  writtenGrades: WrittenGrade[]
   audioResponses: AudioResponse[]
   fileResponses: FileResponse[]
   buzzerEvents: SessionEvent[]
