@@ -22,6 +22,16 @@ export const pages = {
       ['查看作答與按需使用 AI', '教師可放大題目與選項、修正答案並查看學員結果。選擇／是非等客觀題依答案判分；自訂測驗的主觀題由 AI 批改。其他完整分析依教師操作啟用，不需每題都分析。字幕與口譯另在設定及主選單控制。'],
       ['下課、整理並匯出', '按下「下課並產生報告」，檢視學員回應及分析並匯出 Excel。若課程錄製取得逐字稿，可整理課堂重點；學員收到重點整理，不是整份逐字稿。沒有錄製內容時不生成該項重點。'],
     ],
+    writtenGrading: {
+      title: '截圖問答題 AI 評分',
+      steps: [
+        ['老師開啟評分', '在教師桌面版按「截圖派題」，擷取教材畫面後選「問答題」，勾選「啟用 AI 個別評分」。可填寫題目、評分標準和參考答案，再按「派送」。評分標準與參考答案只供批改使用。例如可設定「答案正確 60 分，理由完整 40 分」。這個選項預設關閉，每道需要評分的問答題都要個別開啟。'],
+        ['學生查看分數與回饋', '在瀏覽器打開題目，填寫答案後按「送出答案」。看到「AI 正在批改你的答案…」時，留在題目頁等候。評分完成後，自己的百分制分數和文字回饋會顯示在已送出的答案下方，無須等老師停止作答。若老師已換題，可從「已作答題目」展開原題查看。'],
+        ['老師查看下課報告', '在教師桌面版按「下課並產生報告」並確認。等「課堂互動報告」開啟後，找到「問答題 AI 評分」，即可查看原始答案、分數、評分狀態和 AI 回饋。需要下載時按「匯出 Excel」，在「答案」工作表查看同一批資料。日後可回到「場次管理」，在已關閉的場次按「檢視課堂報告」。'],
+      ],
+      upgrade: '使用自己的 Supabase 專案時，請先升級教師桌面版，再對同一個專案重跑後端部署。從「場次管理」開啟「系統設定」，展開「還沒建立後端？讓 InterAct 幫你部署」，貼上「Supabase 存取權杖」後按「開始自動部署」。部署完成後按「測試連線」並儲存。問答題 AI 評分也需要後端的 Gemini API key。',
+      deploymentLink: '查看完整部署步驟',
+    },
     settingsTitle: '隨身碟帶走程式，也帶走公開設定', settingsText: '把 .env 或 InterAct.config.json 放在程式同一資料夾，macOS 放在 App 外部的同一資料夾。複製整個資料夾時保留自己的設定檔。新電腦的教師管理金鑰仍需另外設定。',
     settingsKeys: '設定檔只放 Supabase 網址、公開金鑰與學員端網址。Gemini、OpenAI 私密 API 金鑰保存在後端，切勿放入公開網頁、隨身設定或 GitHub。範例請替換成自己的公開設定。',
     supabaseSignup: '前往 Supabase 註冊／建立專案', releases: '取得 InterAct 教師端版本',
@@ -44,7 +54,7 @@ export const pages = {
       ['字幕、口譯會自動開始扣費嗎？', '相關功能預設關閉，由教師決定是否開啟。隱藏字幕不等於停止課程錄製；只要音訊仍送往 AI，仍可能產生費用。不使用時請停止錄製並關閉口譯。'],
       ['AI 答案或統計錯了怎麼辦？', '先由教師檢視。題目答案與相機統計可依畫面提供的功能修正；AI 結果不應取代教師判斷。'],
     ],
-    footer: 'Designed and Developed by', update: '內容更新：2026 年 10 月 8 日', top: '回到頁首',
+    footer: 'Designed and Developed by', update: '內容更新：2026 年 12 月 2 日', top: '回到頁首',
   },
   en: {
     title: 'InterAct | Teaching Guide & License', description: 'Set up InterAct, run classroom activities, use camera responses, captions and interpretation, and read the complete license.',
@@ -69,6 +79,16 @@ export const pages = {
       ['Review answers and use AI when needed', 'Enlarge questions, inspect options, correct keys and view learner results. Objective items are scored against keys; subjective custom-quiz items use AI grading. Other full analysis is teacher-triggered. Control captions and interpretation separately.'],
       ['End the session and export', 'End the lesson, review results and export Excel reports. If recording produced a transcript, summarize lesson highlights for learners rather than sending a verbatim transcript. Without recorded content, that summary is not generated.'],
     ],
+    writtenGrading: {
+      title: 'AI grading for screenshot short answers',
+      steps: [
+        ['Turn on grading as a teacher', 'In the teacher desktop app, choose 截圖派題 (Screenshot questions), capture your material, and select 問答題 (Short-answer question). Check 啟用 AI 個別評分 (Enable individual AI grading). You can enter a prompt, grading criteria and a reference answer before clicking 派送 (Send). The criteria and reference answer are used privately for grading. For example, award 60 points for a correct answer and 40 for sound reasoning. Grading is off by default and enabled separately for each question.'],
+        ['Find your score and feedback as a learner', 'Open the question in your browser, write your answer, and select Submit answer. While you see “AI is grading your answer…”, stay on the question page. Your score out of 100 and written feedback appear below your submitted answer as soon as grading finishes, even while the question is still open. If the teacher has moved on, expand the original question under Answered questions.'],
+        ['Read the end-of-class report as a teacher', 'In the desktop app, select 下課並產生報告 (End class and generate report) and confirm. Find the 問答題 AI 評分 section in the classroom report to see original answers, scores, grading status and AI feedback. To download the same data, choose 匯出 Excel (Export Excel) and open the 答案 (Answers) sheet. Later, return to session management and select 檢視課堂報告 (View classroom report) for the closed session.'],
+      ],
+      upgrade: 'If you use your own Supabase project, update the teacher desktop app and rerun backend deployment for that same project. Open System Settings from session management, expand the automatic backend deployment section, paste your Supabase Access Token and start deployment. When it finishes, test the connection and save. Short-answer AI grading also requires a Gemini API key in your backend.',
+      deploymentLink: 'See the full deployment steps',
+    },
     settingsTitle: 'Take public settings with the application', settingsText: 'Keep .env or InterAct.config.json beside the program; on macOS, keep it outside the App in the same folder. Copy the whole folder and preserve your settings when updating. Set the teacher management key separately on a new computer.',
     settingsKeys: 'Only store the Supabase URL, public key and learner URL here. Private Gemini/OpenAI API keys belong in the backend, never in public pages, portable settings or GitHub. Replace the placeholders with your own public configuration.',
     supabaseSignup: 'Open Supabase to sign up / create a project', releases: 'Get the InterAct teacher application',
@@ -88,6 +108,6 @@ export const pages = {
       ['Does hiding captions stop billing?', 'No. Recording and interpretation are off by default, but hiding captions does not stop active recording. Audio sent to AI can still incur charges. Stop recording and interpretation when not needed.'],
       ['What if AI is wrong?', 'Teachers should inspect outputs and use the available answer-key or camera-count correction controls. AI does not replace teacher judgment.'],
     ],
-    footer: 'Designed and Developed by', update: 'Updated October 8, 2026', top: 'Back to top',
+    footer: 'Designed and Developed by', update: 'Updated December 2, 2026', top: 'Back to top',
   },
 }

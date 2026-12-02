@@ -15,6 +15,14 @@ for (const suffix of ['', '/en']) {
   assert.ok(html.includes('https://supabase.com/dashboard/account/tokens'))
   assert.ok(html.includes('deployment-steps'))
   assert.ok(html.includes('sb_secret_'))
+  const grading = html.match(/<div class="written-guide" id="written-grading"[^>]*>([\s\S]*?)<\/div>/)?.[1]
+  assert.ok(grading)
+  assert.ok(html.includes('href="#written-grading"'))
+  assert.ok(grading.includes('href="#deployment"'))
+  const guideLabels = suffix
+    ? ['Enable individual AI grading', 'Submit answer', 'Answered questions', 'View classroom report', 'Export Excel', 'rerun backend deployment']
+    : ['啟用 AI 個別評分', '送出答案', '已作答題目', '下課並產生報告', '檢視課堂報告', '匯出 Excel', '開始自動部署']
+  for (const label of guideLabels) assert.ok(grading.includes(label), label)
 }
 const startup = fs.readFileSync(path.join(root, 'src/routes/PresenterNewPage.tsx'), 'utf8')
 assert.ok(startup.includes('href="https://interact.ehuayu.org/about"'))
