@@ -3,6 +3,7 @@ import { analyzeAudioResponse, removeRecording } from '../_shared/audio-analysis
 import { gradeCustomQuizAttempt } from '../_shared/custom-quiz.ts'
 import { getAdminClient, hashParticipantToken } from '../_shared/supabase.ts'
 import { attachBoardUrls, BOARD_BUCKET, boardStoragePrefix } from '../_shared/board.ts'
+import { gradeWrittenAnswer, writtenGradeColumns, writtenGradeStatus } from '../_shared/written-assessment.ts'
 
 declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void }
 
@@ -305,15 +306,42 @@ Deno.serve(async (req) => {
     // Ordering and matching are filed here rather than straight into `answers`,
     // because the key they are marked against is deliberately out of the
     // student's reach — comparing the two has to happen on this side.
+    if (action === 'submit_written_answer' || action === 'get_written_grade') {
+      const participant = await verifyParticipant(supabase, sessionId, participantId, participantToken)
+      if (!participant) return jsonResponse({ message: '學員權限失效，請重新加入場次。' }, 403)
+      if (action === 'get_written_grade') {
+        if (!validUuid(input.answerId)) return jsonResponse({ message: '作答資料格式不正確。' }, 400)
+        const { data, error } = await supabase.from('written_answer_grades')
+          .select(`${writtenGradeColumns},answers!inner(id)`).eq('answer_id', input.answerId)
+          .eq('answers.session_id', sessionId).eq('answers.participant_id', participant.id).maybeSingle()
+        if (error) throw error
+        if (!data) return jsonResponse({ message: '找不到這份作答的評分。' }, 404)
+        const { answers: _answer, ...grade } = data
+        return jsonResponse({ grade: writtenGradeStatus(grade) })
+      }
+      const answerText = typeof input.answerText === 'string' ? input.answerText.trim() : ''
+      if (!validUuid(input.questionId) || !Number.isSafeInteger(input.round) || input.round < 1 ||
+        input.round > 2147483647 || !answerText || answerText.length > 1000) {
+        return jsonResponse({ message: '作答資料格式不正確。' }, 400)
+      }
+      const { data, error } = await supabase.rpc('submit_written_answer', {
+        target_session: sessionId, target_question: input.questionId, target_participant: participant.id,
+        target_round: input.round, response_text: answerText,
+      })
+      if (error) throw error
+      if (!data?.answer) return jsonResponse({ message: '這一輪已停止作答或作答時間已到。' }, 409)
+      if (data.created) EdgeRuntime.waitUntil(gradeWrittenAnswer(supabase, data.answer.id))
+      return jsonResponse({ answer: data.answer })
+    }
+
     if (action === 'submit_ordered_answer') {
       const participant = await verifyParticipant(supabase, sessionId, participantId, participantToken)
       if (!participant) return jsonResponse({ message: '學員權限驗證失敗，請重新掃描 QR Code 加入。' }, 403)
       const questionId = typeof input.questionId === 'string' ? input.questionId : ''
       if (!validUuid(questionId)) return jsonResponse({ message: '題目資料不正確。' }, 400)
-      const values = Array.isArray(input.values)
-        ? input.values.filter((value: unknown): value is string => typeof value === 'string')
-          .map((value) => value.slice(0, 500)).slice(0, 20)
-        : []
+      const rawValues: unknown[] = Array.isArray(input.values) ? input.values : []
+      const values = rawValues.filter((value): value is string => typeof value === 'string')
+        .map((value) => value.slice(0, 500)).slice(0, 20)
       if (!values.length) return jsonResponse({ message: '請先完成作答。' }, 400)
 
       const { data: question, error: questionError } = await supabase.from('questions')

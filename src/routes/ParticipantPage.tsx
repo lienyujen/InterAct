@@ -672,6 +672,24 @@ export function ParticipantPage() {
 
   async function submitAnswer(value: string | string[]) {
     if (!participant || session?.status !== 'active' || !question || question.status !== 'active') return
+    if (question.type === 'short_answer' && question.written_grading) {
+      if (!participantToken || typeof value !== 'string') return
+      setError('')
+      try {
+        const { data, error: submitError } = await requireSupabase().functions.invoke('participant-action', {
+          body: { action: 'submit_written_answer', sessionId, participantId: participant.id, participantToken,
+            questionId: question.id, round: question.answer_round, answerText: value },
+        })
+        if (submitError) throw submitError
+        if (!data?.answer) throw new Error('作答送出失敗。')
+        readCache.current.invalidate('answers')
+        setAnswer(data.answer as Answer)
+        void loadAll()
+      } catch (caught) {
+        setError(await participantFunctionMessage(caught, '作答送出失敗。'))
+      }
+      return
+    }
     const isShortAnswer = question.type === 'short_answer'
     const answerValues = Array.isArray(value) ? value : null
     const singleValue = Array.isArray(value) ? null : value

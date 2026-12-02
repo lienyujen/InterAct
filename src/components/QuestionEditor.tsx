@@ -31,6 +31,7 @@ export type DispatchRequest = {
   options: string[]
   allowMultiple: boolean
   promptText: string
+  writtenAssessment?: { rubric: string; referenceAnswer: string }
   timing: QuestionTiming
   key: QuestionKey
   // How many points one student may drop on a 圖上點選 image; null elsewhere.
@@ -91,6 +92,9 @@ export function QuestionEditor({ error, open, previewUrl, onCancel, onCreate, on
   const [options, setOptions] = useState(['A', 'B', 'C', 'D'])
   const [allowMultiple, setAllowMultiple] = useState(false)
   const [promptText, setPromptText] = useState('')
+  const [gradeWritten, setGradeWritten] = useState(false)
+  const [rubric, setRubric] = useState('')
+  const [referenceAnswer, setReferenceAnswer] = useState('')
   const [quizCount, setQuizCount] = useState('auto')
   const [quizType, setQuizType] = useState<QuizRequestedType>('random')
   const [quizDirection, setQuizDirection] = useState('')
@@ -130,6 +134,9 @@ export function QuestionEditor({ error, open, previewUrl, onCancel, onCreate, on
     setOptions(['A', 'B', 'C', 'D'])
     setAllowMultiple(false)
     setPromptText('')
+    setGradeWritten(false)
+    setRubric('')
+    setReferenceAnswer('')
     setQuizCount('auto')
     setQuizType('random')
     setQuizDirection('')
@@ -243,6 +250,7 @@ export function QuestionEditor({ error, open, previewUrl, onCancel, onCreate, on
             // the topic is the only thing on the card for a board sent without
             // the capture.
             promptText: type === 'send_screen' && !isBoard ? '' : promptText.trim(),
+            writtenAssessment: type === 'short_answer' && gradeWritten ? { rubric: rubric.trim(), referenceAnswer: referenceAnswer.trim() } : undefined,
             timing: {
               prepareSeconds: canPrepare(type) ? prepareSeconds : null,
               answerSeconds: canBeTimed(type) ? answerSeconds : null,
@@ -490,6 +498,27 @@ export function QuestionEditor({ error, open, previewUrl, onCancel, onCreate, on
               onChange={(event) => setPromptText(event.target.value)}
             />
           </label>
+        )}
+        {type === 'short_answer' && (
+          <>
+            <label className="multi-select-setting">
+              <input checked={gradeWritten} onChange={(event) => setGradeWritten(event.target.checked)} type="checkbox" />
+              啟用 AI 個別評分
+            </label>
+            {gradeWritten && (
+              <>
+                <p className="muted">學生送出後即可收到百分制評分與個別回饋。下方兩欄只供批改使用。</p>
+                <label className="question-prompt-field">
+                  評分標準（選填）
+                  <textarea maxLength={2000} value={rubric} onChange={(event) => setRubric(event.target.value)} placeholder="例如：找出兩處錯誤各 30 分，理由各 20 分" />
+                </label>
+                <label className="question-prompt-field">
+                  參考答案（選填）
+                  <textarea maxLength={2000} value={referenceAnswer} onChange={(event) => setReferenceAnswer(event.target.value)} />
+                </label>
+              </>
+            )}
+          </>
         )}
         {type === 'ordering' && (
           <div className="generated-items">

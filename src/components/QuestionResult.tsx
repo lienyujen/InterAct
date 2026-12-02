@@ -19,6 +19,7 @@ import { TimingRow } from './TimingRow'
 import { RatingResult } from './RatingResult'
 import { MatchingBoard } from './MatchingBoard'
 import { SortableList } from './SortableList'
+import { WrittenQuestionResults } from './WrittenQuestionResults'
 import type { Answer, AudioResponse, BoardPostKind, FileResponse, Question, QuestionAnalysis } from '../types'
 
 const BOARD_FORMAT_LABELS: Array<[BoardPostKind, string]> = [
@@ -913,14 +914,16 @@ export function QuestionResult(props: Props) {
             <QuestionStatusActions {...props} question={question} />
           </div>
           <p className="muted">已作答 {answers.length} 人</p>
-          <div className="answer-list">
+          {question.written_grading ? (
+            <WrittenQuestionResults answers={answers} anonymousEnabled={anonymousEnabled} key={question.id} question={question} />
+          ) : <div className="answer-list">
             {answers.map((answer, index) => (
               <article className="answer-item" key={answer.id}>
                 <strong>{anonymousEnabled ? `匿名回答 ${index + 1}` : answer.participant_name}</strong>
                 <p>{answer.answer_text}</p>
               </article>
             ))}
-          </div>
+          </div>}
         </section>
         <AiAnalysisPanel {...props} />
       </>

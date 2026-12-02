@@ -3,6 +3,7 @@ import type { FormEvent } from 'react'
 import { Send } from 'lucide-react'
 import { AudioRecorder } from './AudioRecorder'
 import { RatingAnswer } from './RatingAnswer'
+import { ParticipantWrittenGrade } from './ParticipantWrittenGrade'
 import { participantText } from '../lib/participantI18n'
 import { answerDeadline, formatSeconds, useSecondsLeft } from '../lib/questionTiming'
 import { HotspotImage } from './HotspotImage'
@@ -29,6 +30,7 @@ type Props = {
 
 export function ParticipantQuestionView({ question, answer, audioBusy, audioResponse, imageUrl, orderedBusy, onSubmit, onSubmitOrdered, onSubmitAudio, locale = 'zh-TW' }: Props) {
   const [textAnswer, setTextAnswer] = useState('')
+  const [writtenSubmitting, setWrittenSubmitting] = useState(false)
   const [selectedOptions, setSelectedOptions] = useState<string[]>([])
   const [pins, setPins] = useState<Array<{ x: number; y: number }>>([])
   const secondsLeft = useSecondsLeft(question ? answerDeadline(question) : null)
@@ -70,10 +72,16 @@ export function ParticipantQuestionView({ question, answer, audioBusy, audioResp
     return index >= 0 ? translatedOptions[index] : value
   }
 
-  function submitShortAnswer(event: FormEvent) {
+  async function submitShortAnswer(event: FormEvent) {
     event.preventDefault()
     const value = textAnswer.trim()
-    if (value) onSubmit(value)
+    if (!value || writtenSubmitting) return
+    setWrittenSubmitting(true)
+    try {
+      await onSubmit(value)
+    } finally {
+      setWrittenSubmitting(false)
+    }
   }
 
   return (
@@ -91,6 +99,9 @@ export function ParticipantQuestionView({ question, answer, audioBusy, audioResp
       )}
       {question.type === 'rating' && !answer && acceptingAnswers && <RatingAnswer english={locale === 'en'} key={question.id} onSubmit={onSubmit} />}
       {answer && !isAudioQuestion && !['hotspot', 'ordering', 'matching'].includes(question.type) && <p className="success">{participantText(locale, 'submittedAnswer')}{answer.answer_values?.map(displayAnswer).join(locale === 'en' ? ', ' : '、') || (answer.answer_value ? displayAnswer(answer.answer_value) : answer.answer_text)}</p>}
+      {question.written_grading && answer?.question_id === question.id && answer.round === question.answer_round && (
+        <ParticipantWrittenGrade answer={answer} key={answer.id} locale={locale} />
+      )}
       {answer && question.type === 'hotspot' && (
         <p className="success">{participantText(locale, 'answerSent')}</p>
       )}
@@ -162,7 +173,7 @@ export function ParticipantQuestionView({ question, answer, audioBusy, audioResp
             onChange={(event) => setTextAnswer(event.target.value)}
             placeholder={participantText(locale, 'answerPlaceholder')}
           />
-          <button type="submit"><Send size={18} />{participantText(locale, 'submitAnswer')}</button>
+          <button disabled={writtenSubmitting || !textAnswer.trim()} type="submit"><Send size={18} />{participantText(locale, 'submitAnswer')}</button>
         </form>
       )}
       {!answer && !isAudioQuestion && acceptingAnswers && !['short_answer', 'hotspot', 'ordering', 'matching'].includes(question.type) && question.allow_multiple && (

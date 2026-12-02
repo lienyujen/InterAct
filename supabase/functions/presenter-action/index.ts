@@ -1,12 +1,15 @@
 import { callAiJson, corsHeaders, jsonResponse, errorDetail, geminiThinkingConfig, requestGemini } from '../_shared/ai.ts'
 import { generateCustomQuiz } from '../_shared/custom-quiz.ts'
 import { generateImageRegions, generateMatchingPairs, generateOrderingItems, generateRatingPrompt } from '../_shared/question-items.ts'
+import { claimWrittenGradeRetry, gradeWrittenAnswer, writtenGradeColumns, writtenGradeStatus } from '../_shared/written-assessment.ts'
 import { RATING_OPTIONS } from '../_shared/rating.ts'
 import { analyzeFileResponse, isAnalyzableFile } from '../_shared/file-analysis.ts'
 import { attachBoardUrls, BOARD_KINDS } from '../_shared/board.ts'
 import { getAdminClient, hashPresenterToken } from '../_shared/supabase.ts'
 import { isOwner, ownerKeyConfigured, ownerRefusalMessage } from '../_shared/owner.ts'
 import { notifyHandsLowered, notifyQuizScoreChanged } from '../_shared/classroom-sync.ts'
+
+declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void }
 
 type ParticipantRecord = { id: string; name: string }
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
@@ -280,6 +283,37 @@ Deno.serve(async (req) => {
         .maybeSingle()).data
       : null
     if (!keyRecord && !owner) return jsonResponse({ message: '講者權限驗證失敗。' }, 403)
+
+    if (action === 'get_written_grades' || action === 'review_written_grade' || action === 'retry_written_grade') {
+      if (!validUuid(input.questionId)) return jsonResponse({ message: '題目資料格式不正確。' }, 400)
+      if (action === 'get_written_grades') {
+        const { data, error } = await supabase.from('written_answer_grades')
+          .select(`${writtenGradeColumns},answers!inner(id)`)
+          .eq('answers.session_id', sessionId).eq('answers.question_id', input.questionId)
+        if (error) throw error
+        return jsonResponse({ grades: data.map(({ answers: _answer, ...grade }) => writtenGradeStatus(grade)) })
+      }
+      if (!validUuid(input.answerId)) return jsonResponse({ message: '作答資料格式不正確。' }, 400)
+      const { data: answer, error: answerError } = await supabase.from('answers').select('id')
+        .eq('session_id', sessionId).eq('question_id', input.questionId).eq('id', input.answerId).maybeSingle()
+      if (answerError) throw answerError
+      if (!answer) return jsonResponse({ message: '找不到這份作答。' }, 404)
+      if (action === 'retry_written_grade') {
+        const grade = await claimWrittenGradeRetry(supabase, answer.id)
+        if (!grade) return jsonResponse({ message: '目前沒有可重新評分的作答。' }, 409)
+        EdgeRuntime.waitUntil(gradeWrittenAnswer(supabase, answer.id, grade.updated_at))
+        return jsonResponse({ grade })
+      }
+      if (typeof input.score !== 'number' || !Number.isFinite(input.score) || input.score < 0 || input.score > 100) {
+        return jsonResponse({ message: '分數必須介於 0 和 100。' }, 400)
+      }
+      const { data: grade, error } = await supabase.from('written_answer_grades')
+        .update({ status: 'reviewed', score: Math.round(input.score * 100) / 100, updated_at: new Date().toISOString() })
+        .eq('answer_id', answer.id).select(writtenGradeColumns).maybeSingle()
+      if (error) throw error
+      if (!grade) return jsonResponse({ message: '找不到這份作答的評分。' }, 404)
+      return jsonResponse({ grade })
+    }
 
     if (action === 'repeat_assignment' || action === 'assignment_progress') {
       if (!validUuid(input.questionId) || (action === 'repeat_assignment' && !validUuid(input.requestId))) {
@@ -1006,6 +1040,9 @@ Deno.serve(async (req) => {
         return jsonResponse({ message: '時間設定不正確。' }, 400)
       }
       let promptText = typeof input.promptText === 'string' ? input.promptText.trim().slice(0, 1000) : ''
+      const writtenGrading = type === 'short_answer' && input.writtenGrading === true
+      const rubric = typeof input.rubric === 'string' ? input.rubric.trim().slice(0, 2000) : ''
+      const referenceAnswer = typeof input.referenceAnswer === 'string' ? input.referenceAnswer.trim().slice(0, 2000) : ''
       const titles: Record<string, string> = {
         send_screen: '派送畫面',
         poll: '投票題',
@@ -1050,7 +1087,7 @@ Deno.serve(async (req) => {
       // board, which is meant to stay collectable while the lesson moves on.
       // Only the presenter closes a board, and only deliberately.
       const stoppedAt = new Date().toISOString()
-      if (type !== 'send_screen') {
+      if (type !== 'send_screen' && !writtenGrading) {
         const { error: stopError } = await supabase
           .from('questions')
           .update({ status: 'stopped', stopped_at: stoppedAt })
@@ -1078,7 +1115,8 @@ Deno.serve(async (req) => {
           session_id: sessionId,
           screenshot_id: screenshotId,
           type,
-          status: type === 'camera_poll' ? 'stopped' : 'active',
+          status: writtenGrading ? 'draft' : type === 'camera_poll' ? 'stopped' : 'active',
+          ...(writtenGrading ? { written_grading: true } : {}),
           title: titles[type],
           prompt_text: promptText || null,
           options,
@@ -1100,6 +1138,18 @@ Deno.serve(async (req) => {
         .select('*')
         .single()
       if (questionError) throw questionError
+
+      if (writtenGrading) {
+        const { data: published, error: publishError } = await supabase.rpc('publish_written_question', {
+          target_session: sessionId, target_question: question.id, rubric_text: rubric, reference_text: referenceAnswer,
+        })
+        if (publishError) {
+          const { data: discarded } = await supabase.from('questions').delete().eq('id', question.id).eq('status', 'draft').select('id')
+          if (discarded?.length) await supabase.from('screenshots').delete().eq('id', screenshotId)
+          throw publishError
+        }
+        return jsonResponse({ question: published })
+      }
 
       // The answer goes somewhere students cannot read. `questions` is world-
       // readable, so an ordering or matching key stored on it would be visible
@@ -1552,7 +1602,8 @@ Deno.serve(async (req) => {
       // Not normalizedOptions, which dedupes: a repeated item is the mistake
       // being looked for here, and silently collapsing it would report it as a
       // count that does not match instead of as the repeat it is.
-      const values = (Array.isArray(input.correctValues) ? input.correctValues : [])
+      const rawValues: unknown[] = Array.isArray(input.correctValues) ? input.correctValues : []
+      const values = rawValues
         .filter((value: unknown): value is string => typeof value === 'string')
         .map((value) => value.trim().slice(0, 500))
         .filter(Boolean)

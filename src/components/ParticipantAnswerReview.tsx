@@ -1,5 +1,6 @@
 import { CheckCircle2, XCircle } from 'lucide-react'
 import { HotspotImage } from './HotspotImage'
+import { ParticipantWrittenGrade } from './ParticipantWrittenGrade'
 import { parsePins } from '../lib/hotspot'
 import { isImageValue } from '../lib/sliceImage'
 import type { ParticipantLocale } from '../lib/participantI18n'
@@ -164,6 +165,7 @@ export function ParticipantAnswerReview({ answer, correctValues, locale, questio
         <p className="muted">{english ? 'A poll has no right answer.' : '投票題沒有標準答案。'}</p>
       )}
       {question.type === 'rating' && <p className="muted">{english ? 'A rating has no right answer.' : '評分題沒有標準答案。'}</p>}
+      {question.written_grading && <ParticipantWrittenGrade answer={answer} key={answer.id} locale={locale} />}
     </div>
   )
 }

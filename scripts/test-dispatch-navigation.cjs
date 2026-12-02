@@ -160,7 +160,7 @@ async function main() {
     if (action === 'create_question') {
       const guards = []
       function guardsFor(node) {
-        if (ts.isIfStatement(node) && node.expression.getText(backend) === "type !== 'send_screen'") guards.push(node.thenStatement.getText(backend))
+        if (ts.isIfStatement(node) && ["type !== 'send_screen'", "type !== 'send_screen' && !writtenGrading"].includes(node.expression.getText(backend))) guards.push(node.thenStatement.getText(backend))
         ts.forEachChild(node, guardsFor)
       }
       guardsFor(branch)

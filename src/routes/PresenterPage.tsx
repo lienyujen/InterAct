@@ -27,6 +27,7 @@ import { finalizeLottery } from '../lib/lottery'
 import { captureCrop } from '../lib/captureGeometry'
 import { optionCandidates } from '../lib/optionCandidates'
 import { getPresenterToken } from '../lib/presenterAuth'
+import { edgeFunctionErrorMessage } from '../lib/functionErrors'
 import { sliceRegions } from '../lib/sliceImage'
 import { endManagedSession } from '../lib/presenterSessions'
 import { isBuzzerPending } from '../lib/buzzer'
@@ -66,29 +67,6 @@ function readableRealtimeError(message: string) {
   if (/tokens per min|TPM/i.test(message)) return 'OpenAI 即時翻譯用量上限不足，請提高 API Project 的使用等級或限制。'
   if (/rate limit reached/i.test(message)) return 'OpenAI 即時翻譯連線頻率暫時達到上限，請稍候再試。'
   return message
-}
-
-async function edgeFunctionErrorMessage(error: unknown, fallback: string) {
-  const context = (error as { context?: Response } | null)?.context
-  if (context) {
-    try {
-      const payload = await context.clone().json() as { message?: unknown }
-      if (typeof payload.message === 'string' && payload.message.trim()) return payload.message.trim()
-    } catch {
-      // Not JSON, which is what a function that crashed outright rather than
-      // returning a reason looks like. The SDK's own message for that is
-      // "Edge Function returned a non-2xx status code", which says nothing a
-      // presenter or a maintainer can act on — so say what actually came back.
-      try {
-        const body = (await context.clone().text()).trim().replace(/\s+/g, ' ')
-        if (body) return `${fallback}（HTTP ${context.status}：${body.slice(0, 200)}）`
-      } catch {
-        // Body already consumed or unreadable; fall through to the status.
-      }
-      return `${fallback}（HTTP ${context.status}）`
-    }
-  }
-  return error instanceof Error && error.message ? error.message : fallback
 }
 
 export function PresenterPage() {
@@ -1053,6 +1031,12 @@ export function PresenterPage() {
     try {
       const supabase = requireSupabase()
       // Reuses the upload the AI already read, when there was one.
+      if (request.writtenAssessment) {
+        const { error: supportError } = await supabase.functions.invoke('presenter-action', {
+          body: { action: 'get_written_grades', sessionId, presenterToken, questionId: crypto.randomUUID() },
+        })
+        if (supportError) throw new Error(await edgeFunctionErrorMessage(supportError, '請先更新 Supabase 後端以使用 AI 問答評分。'))
+      }
       const prepared = await prepareScreenshot(file)
 
       // 配對題 is written here rather than in the dialog and is never drawn on the
@@ -1107,12 +1091,14 @@ export function PresenterPage() {
           choices: dispatchKey.choices,
           correctValues: dispatchKey.correctValues,
           promptText,
+          ...(request.writtenAssessment ? { writtenGrading: true, ...request.writtenAssessment } : {}),
           cameraGestureMap: request.cameraGestureMap,
           cameraResult: type === 'camera_poll' ? request.cameraResult : null,
         },
       })
       if (error) throw new Error(await edgeFunctionErrorMessage(error, '截圖派題失敗。'))
       if (!data?.question) throw new Error(data?.message || '建立題目失敗。')
+      if (request.writtenAssessment && !data.question.written_grading) throw new Error('此 Supabase 後端尚未支援 AI 問答評分，請先更新後端。')
       showDispatchedQuestion(data.question as Question)
     } finally {
       setBusy(false)

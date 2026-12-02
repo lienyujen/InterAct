@@ -59,15 +59,17 @@ async function main() {
     else {assert.equal(calls[0].questionId,'historical');assert.equal(calls[0].action,'repeat_assignment');assert.equal(state.question.id,'fresh')}
   }
   const sql = fs.readFileSync('supabase/migrations/20261122010831_assignment_repeats_progress.sql', 'utf8')
-  assert.ok(fs.readFileSync('supabase/schema.sql', 'utf8').replaceAll('\r','').includes(sql.replaceAll('\r','').trim()))
+  const writtenSql = fs.readFileSync('supabase/migrations/20261202015559_written_question_grading.sql', 'utf8')
+  const schema = fs.readFileSync('supabase/schema.sql', 'utf8').replaceAll('\r','')
+  for (const migration of [sql, writtenSql]) assert.ok(schema.includes(migration.replaceAll('\r','').trim()))
   if (process.env.INTERACT_PGLITE) {
     const { PGlite } = require(process.env.INTERACT_PGLITE)
     const db = new PGlite()
     await db.exec('create role anon; create role authenticated; create role service_role bypassrls;')
-    const schema = fs.readFileSync('supabase/schema.sql', 'utf8')
     for (const match of schema.matchAll(/create table if not exists public\.\w+ \([\s\S]*?\n\);/g)) await db.exec(match[0])
     await db.exec('alter table public.questions add column board_revealed_at timestamptz;')
     await db.exec(sql); await db.exec(sql)
+    await db.exec(writtenSql); await db.exec(writtenSql)
     const session = uuid(), other = uuid(), a = uuid(), b = uuid(), late = uuid()
     await db.query("insert into sessions(id,title,code) values ($1,'test','test-a'),($2,'other','test-b')", [session, other])
     await db.query("insert into participants(id,session_id,name,device_id) values ($1,$3,'A','a'),($2,$3,'B','b')", [a,b,session])
@@ -98,8 +100,41 @@ async function main() {
     const quizNew=await repeat(quizQ)
     assert.equal((await db.query('select count(*) n from quiz_items i join quizzes q on q.id=i.quiz_id join quiz_item_keys k on k.item_id=i.id where q.question_id=$1',[quizNew.id])).rows[0].n,1)
     assert.equal((await db.query("select has_function_privilege('anon','public.repeat_assignment(uuid,uuid,uuid)','EXECUTE') allowed")).rows[0].allowed,false)
+
+    const written = (await db.query("insert into questions(session_id,type,status,written_grading) values ($1,'short_answer','draft',true) returning id", [session])).rows[0]
+    await db.query("select publish_written_question($1,$2,'private rubric','private reference')", [session, written.id])
+    async function submitWritten(q, student, round, text) {
+      return (await db.query('select submit_written_answer($1,$2,$3,$4,$5) result', [session, q.id, student, round, text])).rows[0].result
+    }
+    const submission = await submitWritten(written, a, 1, 'original answer')
+    assert.equal(submission.created, true)
+    assert.equal((await db.query('select status from written_answer_grades where answer_id=$1', [submission.answer.id])).rows[0].status, 'pending')
+    assert.equal(await submitWritten(written, b, 2, 'wrong round'), null)
+    const duplicate = await submitWritten(written, a, 1, 'changed answer')
+    assert.equal(duplicate.created, false)
+    assert.equal(duplicate.answer.answer_text, 'original answer')
+    await db.query("update questions set answer_seconds=5,started_at=now()-interval '20 seconds' where id=$1", [written.id])
+    assert.equal(await submitWritten(written, b, 1, 'late answer'), null)
+    const writtenRepeat = await repeat(written)
+    assert.equal((await db.query('select rubric from written_question_keys where question_id=$1', [writtenRepeat.id])).rows[0].rubric, 'private rubric')
+    assert.equal(await submitWritten(written, b, 1, 'stopped answer'), null)
+    await db.exec(`
+      grant select on public.questions to anon;
+      grant insert on public.answers to anon;
+      alter table public.answers enable row level security;
+      create policy test_answer_insert on public.answers for insert to anon with check (true);
+      set role anon;
+    `)
+    await assert.rejects(db.query("select * from written_answer_grades"), /permission denied/)
+    await assert.rejects(db.query("select * from written_question_keys"), /permission denied/)
+    await assert.rejects(submitWritten(writtenRepeat, b, 1, 'direct RPC'), /permission denied/)
+    const rawInsert = "insert into answers(session_id,question_id,participant_id,participant_name,answer_text) values ($1,$2,$3,'B','direct insert')"
+    await assert.rejects(db.query(rawInsert, [session,writtenRepeat.id,b]), /row-level security/)
+    await db.query(rawInsert, [session,q.id,b])
+    await db.exec('reset role')
     await db.close()
     console.log('PASS: real Postgres fresh attempts for all response types, quiz/key cloning, preserved answers, duplicate protection, session isolation and audience/offline counts')
+    console.log('PASS: written grading publishes and queues atomically, protects keys and grades, preserves original answers and rejects late submissions')
   }
   console.log('PASS: repeat icons on current/history activities, latest-attempt scoring, pending counter and presenter-only backend')
 }

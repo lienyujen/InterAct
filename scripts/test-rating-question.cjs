@@ -58,10 +58,11 @@ console.log('PASS: 1–10 choices, explicit submit, bilingual rendering, even gr
 
 async function testImageRecognition() {
   let requestBody
+  let modelOutput = { title: '請為圖片中的作品評分（1～10分）' }
   const context = { exports: {}, btoa: value => Buffer.from(value, 'binary').toString('base64'),
     fetch: async () => ({ ok: true, headers: { get: () => 'image/png' }, arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer }),
     require: () => ({ geminiThinkingConfig: () => ({ thinkingLevel: 'LOW' }),
-      requestGemini: async body => { requestBody = JSON.parse(body); return { json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify({ title: '請為圖片中的作品評分（1～10分）' }) }] } }] }) } },
+      requestGemini: async body => { requestBody = JSON.parse(body); return { json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify(modelOutput) }] } }] }) } },
     }),
   }
   vm.createContext(context)
@@ -73,5 +74,18 @@ async function testImageRecognition() {
   assert.match(requestBody.contents[0].parts[0].text, /作品完成度/)
   assert.equal(requestBody.generationConfig.thinkingConfig.thinkingLevel, 'LOW')
   console.log('PASS: screenshot pixels and teacher direction reach the rating AI request (mock only, no paid calls)')
+
+  const payload = { question: '解釋第二列', rubric: '概念 80 分', reference_answer: '教師參考', student_answer: '學生答案' }
+  const url = 'https://example.test/screenshot.png'
+  modelOutput = { assessable: true, score: 82.567, feedback: '已掌握概念。', feedback_en: 'You identified the concept.' }
+  assert.equal((await context.exports.assessWrittenAnswer(url, payload)).score, 82.57)
+  assert.deepEqual(JSON.parse(requestBody.contents[0].parts[0].text), payload)
+  assert.equal(requestBody.contents[0].parts[1].inlineData.data, 'AQID')
+  modelOutput.assessable = false
+  assert.equal(await context.exports.assessWrittenAnswer(url, payload), null)
+  modelOutput.assessable = true
+  modelOutput.score = 120
+  assert.equal(await context.exports.assessWrittenAnswer(url, payload), null)
+  console.log('PASS: written assessments include screenshot and grading context, and invalid model output is left for review')
 }
 testImageRecognition().catch(error => { console.error(error); process.exitCode = 1 })

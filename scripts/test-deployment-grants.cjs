@@ -4,7 +4,8 @@ const vm = require('node:vm')
 const ts = require('typescript')
 const schema = fs.readFileSync('supabase/schema.sql', 'utf8')
 const tables = [...schema.matchAll(/create table if not exists public\.(\w+)/g)].map(m => m[1])
-const grant = schema.match(/grant select, insert, update, delete on table\s+([\s\S]*?) to service_role;/)[0]
+const grant = [...schema.matchAll(/grant select, insert, update, delete on (?:table\s+)?([\s\S]*?) to service_role;/g)]
+  .map(match => match[0]).join('\n')
 for (const table of tables) assert.ok(grant.includes(`public.${table}`), `${table} needs explicit server grants`)
 assert.ok(!/\ball tables\b/i.test(grant), 'Do not grant access to unrelated application tables')
 assert.ok(!/to anon|to authenticated|disable row level security/i.test(grant))

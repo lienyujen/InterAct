@@ -198,6 +198,7 @@ export type BuzzerSessionEvent = {
 export type SessionEvent = LotterySessionEvent | BuzzerSessionEvent
 
 export type Question = {
+  written_grading?: boolean
   repeat_root_id?: string | null
   repeat_number?: number
   assignment_audience?: string[] | null
@@ -264,6 +265,15 @@ export type Answer = {
   is_correct: boolean | null
   round: number
   submitted_at: string
+}
+
+export type WrittenGrade = {
+  answer_id: string
+  status: 'pending' | 'graded' | 'failed' | 'reviewed'
+  score: number | null
+  feedback: string
+  feedback_en: string
+  updated_at: string
 }
 
 export type AudioAnalysis = {
