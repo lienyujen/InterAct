@@ -109,8 +109,7 @@ export function ParticipantPage() {
   const [screenshot, setScreenshot] = useState<Screenshot | null>(null)
   const [supportingScreen, setSupportingScreen] = useState<Screenshot | null>(null)
   // The open 討論板, which outlives the question the class is currently on.
-  const [boardQuestion, setBoardQuestion] = useState<Question | null>(null)
-  const [boardImageUrl, setBoardImageUrl] = useState<string | null>(null)
+  const [boardQuestions, setBoardQuestions] = useState<Question[]>([])
   const [exitTicket, setExitTicket] = useState<ExitTicket | null>(null)
   const [sessionSummary, setSessionSummary] = useState<SessionAnalysis | null>(null)
   const [sharedContents, setSharedContents] = useState<SharedContent[]>([])
@@ -118,7 +117,7 @@ export function ParticipantPage() {
   // Keyed by question id, so it survives every reload and every new question.
   const [questionAnalyses, setQuestionAnalyses] = useState<Record<string, QuestionAnalysis>>({})
   const [historyAnswers, setHistoryAnswers] = useState<Answer[]>([])
-  const [historyScreenshots, setHistoryScreenshots] = useState<Record<string, Screenshot>>({})
+  const [questionScreenshots, setQuestionScreenshots] = useState<Record<string, Screenshot>>({})
   const [historyAudioResponses, setHistoryAudioResponses] = useState<Record<string, AudioResponse | null>>({})
   const [historyQuizData, setHistoryQuizData] = useState<Record<string, ParticipantQuizData | null>>({})
   const [historyFiles, setHistoryFiles] = useState<Record<string, SubmittedFile[]>>({})
@@ -220,18 +219,23 @@ export function ParticipantPage() {
     setSharedContents((sharedContentData || []) as SharedContent[])
     setBuzzerEvent((buzzerData as BuzzerSessionEvent | null) || null)
     const participantAnswers = (allAnswers || []) as Answer[]
-    const answeredQuestionIds = new Set(participantAnswers.map((item) => item.question_id))
-    const answeredQuestions = ((allQuestions || []) as Question[]).filter((item) => answeredQuestionIds.has(item.id))
+    const questions = (allQuestions || []) as Question[]
+    const boards = questions.filter(item => item.type === 'board')
+    const history = questions.filter(item => item.type !== 'board' && item.type !== 'send_screen' && item.status !== 'draft')
     setHistoryAnswers(participantAnswers)
-    setHistoryQuestions(answeredQuestions)
+    setHistoryQuestions(history)
+    setBoardQuestions(boards)
 
-    const screenshotIds = [...new Set(answeredQuestions.map((item) => item.screenshot_id).filter((id): id is string => Boolean(id)))]
+    const screenshotIds = [...new Set([
+      ...history.filter(item => item.share_screenshot || item.type === 'hotspot'),
+      ...boards.filter(item => item.share_screenshot),
+    ].map(item => item.screenshot_id).filter((id): id is string => Boolean(id)))]
     if (screenshotIds.length) {
       const { data: historyScreenshotData } = await read(`screenshots:history:${JSON.stringify(screenshotIds)}`, () => supabase.from('screenshots').select('*').in('id', screenshotIds))
       if (requestId !== loadSequence.current) return
-      setHistoryScreenshots(Object.fromEntries(((historyScreenshotData || []) as Screenshot[]).map((item) => [item.id, item])))
+      setQuestionScreenshots(Object.fromEntries(((historyScreenshotData || []) as Screenshot[]).map((item) => [item.id, item])))
     } else {
-      setHistoryScreenshots({})
+      setQuestionScreenshots({})
     }
 
     if (nextSession?.status === 'ended') {
@@ -356,29 +360,6 @@ export function ParticipantPage() {
       setScreenshot(null)
     }
 
-    // The board is loaded separately from the current question because it is
-    // not one: the presenter opens it for a topic and carries on dispatching
-    // other questions, and the class has to be able to go back to it the whole
-    // time. It is on the page alongside whatever they are being asked now.
-    if (nextSession?.board_question_id) {
-      const cachedBoard = ((allQuestions || []) as Question[]).find(item => item.id === nextSession.board_question_id)
-      const boardData = cachedBoard || (await read(`questions:${nextSession.board_question_id}`, () => supabase
-        .from('questions').select('*').eq('id', nextSession.board_question_id!).maybeSingle())).data
-      if (requestId !== loadSequence.current) return
-      const nextBoard = boardData as Question | null
-      setBoardQuestion(nextBoard)
-      if (nextBoard?.screenshot_id && nextBoard.share_screenshot) {
-        const { data } = await read(`screenshots:${nextBoard.screenshot_id}`, () => supabase
-          .from('screenshots').select('*').eq('id', nextBoard.screenshot_id!).maybeSingle())
-        if (requestId !== loadSequence.current) return
-        setBoardImageUrl((data as { public_url: string } | null)?.public_url || null)
-      } else {
-        setBoardImageUrl(null)
-      }
-    } else {
-      setBoardQuestion(null)
-      setBoardImageUrl(null)
-    }
   }), [locale, markSessionGone, participantId, participantToken, sessionId])
 
   const loadHistoryDetails = useCallback(async (historyQuestion: Question) => {
@@ -943,18 +924,17 @@ export function ParticipantPage() {
             />
           </section>
         )}
-        {boardQuestion && participant && participantToken && session && (
+        {participant && participantToken && session && boardQuestions.map(board => (
           <ParticipantBoard
-            imageUrl={boardImageUrl}
+            key={board.id}
+            imageUrl={board.share_screenshot && board.screenshot_id ? questionScreenshots[board.screenshot_id]?.public_url || null : null}
             locale={locale}
-            // Read-only: the class is over, so nothing more is written.
-            locked
             participant={participant}
             participantToken={participantToken}
-            question={boardQuestion}
+            question={board}
             session={session}
           />
-        )}
+        ))}
         {/* Files stay downloadable after class until the presenter deletes the session. */}
         <ParticipantSharedFiles locale={locale} sessionId={sessionId} live={false} />
         <ParticipantQuestionHistory
@@ -965,7 +945,7 @@ export function ParticipantPage() {
           locale={locale}
           questions={historyQuestions}
           quizData={historyQuizData}
-          screenshots={historyScreenshots}
+          screenshots={questionScreenshots}
           submittedFiles={historyFiles}
           questionKeys={historyKeys}
         onLoadDetails={loadHistoryDetails}
@@ -1137,17 +1117,17 @@ export function ParticipantPage() {
       {/* Sits between the current question and the danmaku field: the board is
           somewhere the class goes back to, not something they are being asked
           right now, so it stays put while questions come and go above it. */}
-      {boardQuestion && participant && participantToken && session && (
+      {participant && participantToken && session && boardQuestions.map(board => (
         <ParticipantBoard
-          imageUrl={boardImageUrl}
+          key={board.id}
+          imageUrl={board.share_screenshot && board.screenshot_id ? questionScreenshots[board.screenshot_id]?.public_url || null : null}
           locale={locale}
-          locked={onBreak}
           participant={participant}
           participantToken={participantToken}
-          question={boardQuestion}
+          question={board}
           session={session}
         />
-      )}
+      ))}
       <ParticipantQuestionHistory
         activeQuestionId={question?.id}
         answers={historyAnswers}
@@ -1156,7 +1136,7 @@ export function ParticipantPage() {
         locale={locale}
         questions={historyQuestions}
         quizData={historyQuizData}
-        screenshots={historyScreenshots}
+        screenshots={questionScreenshots}
         submittedFiles={historyFiles}
         questionKeys={historyKeys}
         analyses={questionAnalyses}

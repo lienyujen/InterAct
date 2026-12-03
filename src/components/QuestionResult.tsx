@@ -895,7 +895,7 @@ export function QuestionResult(props: Props) {
     )
   }
 
-  if (question.type === 'board') return <BoardResults {...props} question={question} />
+  if (question.type === 'board') return <BoardResults key={question.id} {...props} question={question} />
 
   if (question.type === 'rating') return <>
     <section className="panel result-panel">

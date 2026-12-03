@@ -9,10 +9,6 @@ import type { ParticipantLocale } from '../lib/participantI18n'
 import type { BoardPost, BoardPostKind, BoardReaction, Participant, Question, Session } from '../types'
 
 type Props = {
-  // The teacher is not online. The wall stays readable — taking it away would
-  // remove the one thing the class can still usefully do — but nothing new is
-  // accepted while there is nobody watching what arrives.
-  locked: boolean
   locale: ParticipantLocale
   participant: Participant
   participantToken: string
@@ -49,7 +45,7 @@ const kindIcons: Record<BoardPostKind, typeof TypeIcon> = {
   drawing: PenTool,
 }
 
-export function ParticipantBoard({ locale, locked, participant, participantToken, question, session, imageUrl }: Props) {
+export function ParticipantBoard({ locale, participant, participantToken, question, session, imageUrl }: Props) {
   const pageVisible = usePageVisibility()
   const [mine, setMine] = useState<BoardPost[]>([])
   const [wall, setWall] = useState<BoardPost[]>([])
@@ -65,8 +61,7 @@ export function ParticipantBoard({ locale, locked, participant, participantToken
   const [editDraft, setEditDraft] = useState('')
 
   const revealed = Boolean(question.board_revealed_at)
-  // Whether anything new may be written. Closing discussion and the teacher
-  // going offline both stop it.
+  const locked = session.status !== 'active'
   const open = question.status === 'active' && !locked
   // Reactions outlive the discussion. A closed board is still worth reading,
   // and saying so with a tap costs the database one tiny row — it is the
@@ -316,13 +311,7 @@ export function ParticipantBoard({ locale, locked, participant, participantToken
         <img alt={participantText(locale, 'board')} className="participant-board-image" src={imageUrl} />
       )}
 
-      {locked && (
-        <p className="muted">
-          {session.status === 'ended'
-            ? participantText(locale, 'boardAfterClass')
-            : participantText(locale, 'boardPausedWhileAway')}
-        </p>
-      )}
+      {locked && <p className="muted">{participantText(locale, 'boardAfterClass')}</p>}
       {!open && !locked && <p className="muted">{participantText(locale, 'boardClosed')}</p>}
       {open && !revealed && <p className="muted">{participantText(locale, 'boardYoursOnly')}</p>}
       {error && <p className="error">{error}</p>}

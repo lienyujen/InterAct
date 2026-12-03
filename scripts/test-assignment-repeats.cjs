@@ -59,16 +59,21 @@ async function main() {
     else {assert.equal(calls[0].questionId,'historical');assert.equal(calls[0].action,'repeat_assignment');assert.equal(state.question.id,'fresh')}
   }
   const sql = fs.readFileSync('supabase/migrations/20261122010831_assignment_repeats_progress.sql', 'utf8')
+  const boardsSql = fs.readFileSync('supabase/migrations/20261203060619_keep_multiple_boards_open.sql', 'utf8')
   const writtenSql = fs.readFileSync('supabase/migrations/20261202015559_written_question_grading.sql', 'utf8')
   const schema = fs.readFileSync('supabase/schema.sql', 'utf8').replaceAll('\r','')
-  for (const migration of [sql, writtenSql]) assert.ok(schema.includes(migration.replaceAll('\r','').trim()))
+  for (const migration of [sql.replace("and (type<>'board' or source.type='board');", "and type<>'board';"), boardsSql, writtenSql]) assert.ok(schema.includes(migration.replaceAll('\r','').trim()))
   if (process.env.INTERACT_PGLITE) {
     const { PGlite } = require(process.env.INTERACT_PGLITE)
     const db = new PGlite()
     await db.exec('create role anon; create role authenticated; create role service_role bypassrls;')
     for (const match of schema.matchAll(/create table if not exists public\.\w+ \([\s\S]*?\n\);/g)) await db.exec(match[0])
-    await db.exec('alter table public.questions add column board_revealed_at timestamptz;')
+    for (const column of ['board_formats', 'board_max_posts', 'board_revealed_at']) {
+      const definition = schema.split('\n').find(line => line.includes(`add column if not exists ${column} `))
+      await db.exec(`alter table public.questions ${definition.trim().replace(/[,;]$/, '')};`)
+    }
     await db.exec(sql); await db.exec(sql)
+    await db.exec(boardsSql); await db.exec(boardsSql)
     await db.exec(writtenSql); await db.exec(writtenSql)
     const session = uuid(), other = uuid(), a = uuid(), b = uuid(), late = uuid()
     await db.query("insert into sessions(id,title,code) values ($1,'test','test-a'),($2,'other','test-b')", [session, other])
@@ -93,6 +98,14 @@ async function main() {
       const source=await question(type), next=await repeat(source)
       assert.equal(next.type,type); assert.equal(next.status,'active'); assert.equal(next.answer_round,1)
     }
+    const board = await question('board')
+    const poll = await question('poll')
+    const newBoard = await repeat(board)
+    const statuses = async (...questions) => Promise.all(questions.map(async ({ id }) =>
+      (await db.query('select status from questions where id=$1', [id])).rows[0].status))
+    assert.deepEqual(await statuses(board, poll, newBoard), ['active', 'stopped', 'active'])
+    await repeat(poll)
+    assert.deepEqual(await statuses(board, newBoard), ['active', 'active'])
     const quizQ=await question('custom_quiz')
     const quiz=(await db.query("insert into quizzes(session_id,question_id,title,direction,requested_type) values ($1,$2,'Quiz','English','multiple_choice') returning id",[session,quizQ.id])).rows[0]
     const item=(await db.query("insert into quiz_items(quiz_id,position,type,prompt_text,points) values ($1,1,'multiple_choice','Question?',100) returning id",[quiz.id])).rows[0]
@@ -132,7 +145,56 @@ async function main() {
     await assert.rejects(db.query(rawInsert, [session,writtenRepeat.id,b]), /row-level security/)
     await db.query(rawInsert, [session,q.id,b])
     await db.exec('reset role')
+
+    const boardPolicy = schema.slice(
+      schema.indexOf('drop policy if exists "read a revealed board"'),
+      schema.indexOf('drop policy if exists "read reactions on a revealed board"'),
+    )
+    await db.exec(`
+      alter table public.board_posts enable row level security;
+      grant select on public.questions, public.sessions, public.participants to anon;
+      grant select, insert on public.board_posts to anon;
+    ${boardPolicy}`)
+    const oldPoll = await question('poll', other)
+    const firstBoard = await question('board', other)
+    await db.query("update questions set board_formats=array['text'], board_revealed_at=now() where id=$1", [firstBoard.id])
+    const secondBoard = await repeat(firstBoard, uuid(), other)
+    const nextPoll = await repeat(oldPoll, uuid(), other)
+    assert.deepEqual(await statuses(oldPoll, firstBoard, secondBoard, nextPoll), ['stopped', 'active', 'active', 'active'])
+    const writer = uuid(), replier = uuid()
+    await db.query("insert into participants(id,session_id,name,device_id) values ($1,$3,'Writer','writer'),($2,$3,'Replier','replier')", [writer, replier, other])
+    const post = (board, parent = null) => db.query(`
+      insert into board_posts(id,session_id,question_id,participant_id,participant_name,kind,body,reply_to)
+      values ($1,$2,$3,$4,$5,'text',$6,$7)
+    `, [uuid(), other, board.id, parent ? replier : writer, parent ? 'Replier' : 'Writer', parent ? 'Reply' : 'Post', parent])
+    async function postAndReply(board) {
+      const card = uuid()
+      await db.query(`
+        insert into board_posts(id,session_id,question_id,participant_id,participant_name,kind,body)
+        values ($1,$2,$3,$4,'Writer','text','Post')
+      `, [card, other, board.id, writer])
+      await post(board, card)
+      return card
+    }
+    await db.exec('set role anon')
+    const firstCard = await postAndReply(firstBoard)
+    const secondCard = await postAndReply(secondBoard)
+    await db.exec('reset role')
+    await db.query("update questions set status='stopped', stopped_at=now() where id=$1", [firstBoard.id])
+    await db.exec('set role anon')
+    await assert.rejects(post(firstBoard), /row-level security/)
+    await assert.rejects(post(firstBoard, firstCard), /row-level security/)
+    await postAndReply(secondBoard)
+    await db.exec('reset role')
+    await db.query("update sessions set status='ended', current_question_id=null where id=$1", [other])
+    await db.exec('set role anon')
+    await assert.rejects(post(secondBoard), /row-level security/)
+    await assert.rejects(post(secondBoard, secondCard), /row-level security/)
+    const { rows: cards } = await db.query('select question_id, count(*)::int as count from board_posts where session_id=$1 group by question_id', [other])
+    assert.deepEqual(Object.fromEntries(cards.map(row => [row.question_id, row.count])), { [firstBoard.id]: 2, [secondBoard.id]: 4 })
+    await db.exec('reset role')
     await db.close()
+    console.log('PASS: two boards accept posts and replies after a new poll, individual stop and course end prevent writes, existing discussions remain readable')
     console.log('PASS: real Postgres fresh attempts for all response types, quiz/key cloning, preserved answers, duplicate protection, session isolation and audience/offline counts')
     console.log('PASS: written grading publishes and queues atomically, protects keys and grades, preserves original answers and rejects late submissions')
   }

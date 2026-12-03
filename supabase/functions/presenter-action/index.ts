@@ -1172,24 +1172,6 @@ Deno.serve(async (req) => {
         if (keyError) throw keyError
       }
 
-      // A board becomes the open board as well as the current question, so it
-      // stays reachable for the class after the next question is dispatched.
-      // Opening a second one closes the first: two walls at once is a filing
-      // problem the class should not be handed mid-lesson.
-      if (type === 'board') {
-        const { data: previous } = await supabase
-          .from('sessions').select('board_question_id').eq('id', sessionId).maybeSingle()
-        const previousBoardId = previous?.board_question_id as string | null | undefined
-        if (previousBoardId && previousBoardId !== question.id) {
-          const { error: closeError } = await supabase
-            .from('questions')
-            .update({ status: 'stopped', stopped_at: stoppedAt })
-            .eq('id', previousBoardId)
-            .eq('session_id', sessionId)
-          if (closeError) throw closeError
-        }
-      }
-
       // Supporting material must not redirect teacher stop/round controls to
       // the picture instead of the activity students are still answering.
       let currentQuestionId = question.id
@@ -1502,9 +1484,6 @@ Deno.serve(async (req) => {
       return jsonResponse({ revealedAt: data.board_revealed_at })
     }
 
-    // Closing and reopening. The cards stay and stay readable either way; what
-    // stops and starts is posting. Reopening also makes it the session's board
-    // again, so it comes back to the class's page.
     if (action === 'set_board_open') {
       const questionId = input.questionId
       if (!validUuid(questionId)) return jsonResponse({ message: '題目資料格式不正確。' }, 400)
@@ -1519,26 +1498,10 @@ Deno.serve(async (req) => {
       if (!data) return jsonResponse({ message: '找不到這個討論板。' }, 404)
 
       if (open) {
-        // Reopening one board puts away whichever other one was out, for the
-        // same reason opening one does: two walls at once is a filing problem
-        // the class should not be handed mid-lesson.
-        const { data: previous } = await supabase
-          .from('sessions').select('board_question_id').eq('id', sessionId).maybeSingle()
-        const previousBoardId = previous?.board_question_id as string | null | undefined
-        if (previousBoardId && previousBoardId !== questionId) {
-          await supabase.from('questions')
-            .update({ status: 'stopped', stopped_at: new Date().toISOString() })
-            .eq('id', previousBoardId).eq('session_id', sessionId)
-        }
         const { error: sessionError } = await supabase.from('sessions')
           .update({ board_question_id: questionId }).eq('id', sessionId)
         if (sessionError) throw sessionError
       }
-      // Closing deliberately does NOT clear board_question_id. The wall stays
-      // on the class's page with everything on it; what stops is writing to
-      // it. Clearing it took the whole discussion off their screens, which is
-      // the opposite of what closing a discussion should do — the reading is
-      // the part worth keeping.
       return jsonResponse({ status: data.status })
     }
 

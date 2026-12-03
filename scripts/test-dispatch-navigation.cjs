@@ -79,11 +79,19 @@ async function main() {
     assert.equal(state.selectedQuestionId, `new-${type}`)
     assert.equal(state.session.current_question_id, `new-${type}`)
     assert.equal(state.questions.find(item => item.id === 'old').status, type === 'send_screen' ? 'active' : 'stopped')
-    assert.equal(state.questions.find(item => item.id === 'wall').status, type === 'board' ? 'stopped' : 'active')
+    assert.equal(state.questions.find(item => item.id === 'wall').status, 'active')
     assert.equal(state.session.board_question_id, type === 'board' ? 'new-board' : 'wall')
     assert(!calls.includes('camera-window'), `Only camera dispatch may open a large native window: ${type}`)
     assert.equal(state.busy, false)
   }
+  const discussions = harness()
+  discussions.context.showDispatchedQuestion({ id: 'first-board', type: 'board', status: 'active' })
+  discussions.context.showDispatchedQuestion({ id: 'second-board', type: 'board', status: 'active' })
+  discussions.context.showDispatchedQuestion({ id: 'next-poll', type: 'poll', status: 'active' })
+  for (const id of ['wall', 'first-board', 'second-board']) {
+    assert.equal(discussions.state.questions.find(item => item.id === id).status, 'active')
+  }
+  assert.equal(discussions.state.questions.find(item => item.id === 'old').status, 'stopped')
   const sliced = harness()
   await sliced.context.createScreenshotQuestion({ ...request('ordering'), sliceCount: 4 })
   assertMenu(sliced.state)

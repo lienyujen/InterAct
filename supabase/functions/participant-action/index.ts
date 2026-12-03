@@ -419,6 +419,11 @@ Deno.serve(async (req) => {
         return jsonResponse({ posts: attachBoardUrls(supabase, data || []) })
       }
 
+      const { data: boardSession, error: boardSessionError } = await supabase.from('sessions')
+        .select('status').eq('id', sessionId).maybeSingle()
+      if (boardSessionError) throw boardSessionError
+      if (boardSession?.status !== 'active') return jsonResponse({ message: '課程已經結束。' }, 409)
+
       if (action === 'prepare_board_upload') {
         const questionId = typeof input.questionId === 'string' ? input.questionId : ''
         if (!validUuid(questionId)) return jsonResponse({ message: '題目資料不正確。' }, 400)

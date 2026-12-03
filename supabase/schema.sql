@@ -1287,7 +1287,7 @@ begin
   if q.board_revealed_at is not null then q.board_revealed_at:=now(); end if;
   if source.type <> 'send_screen' then
     update public.questions set status='stopped',stopped_at=now()
-      where session_id=target_session and status='active' and (type<>'board' or source.type='board');
+      where session_id=target_session and status='active' and type<>'board';
   end if;
   insert into public.questions select q.* returning * into q;
   insert into public.question_keys(question_id,session_id,correct_values)

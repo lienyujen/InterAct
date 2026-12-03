@@ -36,14 +36,18 @@ function client(index) {
   for (const name of setterNames) context[name] = value => { const key = name.slice(3); state[key] = typeof value === 'function' ? value(state[key]) : value }
   context.requireSupabase = () => ({ from: table => {
     const filters = {}
-    const q = { select: () => q, eq: (key, value) => { filters[key] = value; return q }, order: () => q, limit: () => q, in: () => q,
+    const q = { select: () => q, eq: (key, value) => { filters[key] = value; return q }, order: () => q, limit: () => q, in: (key, values) => { filters[key] = values; return q },
       single: () => q, maybeSingle: () => q, then: resolve => {
         if (baseTables.includes(table)) baseReads++; else detailReads++
         const questions = context.fixtureQuestions || [{ id: session.current_question_id, type: 'custom_quiz', status: 'active', answer_round: 1, screenshot_id: 'shot' },
           { id: 'board', type: 'board', status: 'active', screenshot_id: 'board-shot', share_screenshot: true }]
         const data = table === 'sessions' ? session : table === 'participants' ? { id: context.participantId }
           : table === 'questions' ? (filters.id ? questions.find(q => q.id === filters.id) : questions)
-          : table === 'screenshots' ? { id: filters.id, public_url: 'fixture.png' } : []
+          : table === 'screenshots' ? (
+            Array.isArray(filters.id)
+              ? filters.id.map(id => ({ id, public_url: 'fixture.png' }))
+              : { id: filters.id, public_url: 'fixture.png' }
+          ) : []
         return Promise.resolve({ data: structuredClone(data), error: null }).then(resolve)
       } }
     return q
@@ -78,7 +82,22 @@ async function main() {
   const baseline = 200 * 60 * baseTables.length
   assert(baseReads < baseline * .15, `${baseReads}/${baseline}: repeated grading must reuse shared datasets`)
   const model = { simulatedStudents: 200, refreshesEach: 60, baselineBaseReads: baseline, cachedBaseReads: baseReads, cachedDetailReads: detailReads, reductionPercent: Math.round((1 - baseReads / baseline) * 100) }
-  for (const c of clients) assert.equal(c.state.BoardQuestion.status, 'active', 'The discussion board stays open')
+  for (const c of clients) assert.equal(c.state.BoardQuestions[0].status, 'active', 'The discussion board stays open')
+  const discussion = client(998)
+  discussion.session.current_question_id = 'new-poll'
+  discussion.session.board_question_id = 'second-board'
+  discussion.context.fixtureQuestions = [
+    { id: 'old-poll', type: 'poll', status: 'stopped' },
+    { id: 'first-board', type: 'board', status: 'active', screenshot_id: 'first-shot', share_screenshot: true },
+    { id: 'second-board', type: 'board', status: 'active', screenshot_id: 'second-shot', share_screenshot: true },
+    { id: 'new-poll', type: 'poll', status: 'active' },
+  ]
+  await discussion.context.load()
+  assert.equal(discussion.state.Question.id, 'new-poll')
+  assert.deepEqual(Array.from(discussion.state.BoardQuestions, board => board.id), ['first-board', 'second-board'])
+  assert.deepEqual(Object.keys(discussion.state.QuestionScreenshots), ['first-shot', 'second-shot'])
+  assert.equal(discussion.state.HistoryAnswers.length, 0)
+  assert.equal(discussion.state.HistoryQuestions.find(question => question.id === 'old-poll')?.status, 'stopped')
   const supplement = client(999)
   supplement.context.fixtureQuestions = [
     { id: 'quiz', type: 'custom_quiz', status: 'active', created_at: '2026-11-12T01:00:00Z', screenshot_id: 'shot' },

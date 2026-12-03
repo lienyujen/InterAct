@@ -68,7 +68,7 @@ export function ParticipantQuestionHistory({
   useEffect(() => {
     if (!newestId || autoLoaded.current.has(newestId)) return
     autoLoaded.current.add(newestId)
-    setOpenIds((current) => current.has(newestId) ? current : new Set([newestId]))
+    setOpenIds((current) => current.has(newestId) ? current : new Set([...current, newestId]))
     const newest = history.find((item) => item.id === newestId)
     if (newest) void onLoadDetails(newest)
   }, [history, newestId, onLoadDetails])
@@ -88,9 +88,9 @@ export function ParticipantQuestionHistory({
   }
 
   return (
-    <section className="participant-history-section" aria-label={english ? 'Answered questions' : '已作答題目'}>
+    <section className="participant-history-section" aria-label={english ? 'Question history' : '歷史題目'}>
       <div className="participant-history-heading">
-        <div><History size={19} /><h2>{english ? 'Answered questions' : '已作答題目'}</h2></div>
+        <div><History size={19} /><h2>{english ? 'Question history' : '歷史題目'}</h2></div>
         <button className="ghost-button" type="button" aria-expanded={sectionExpanded} onClick={() => setSectionExpanded((current) => !current)}>
           {sectionExpanded ? <ChevronUp size={17} /> : <ChevronDown size={17} />}
           {sectionExpanded ? (english ? 'Collapse' : '收合') : `${english ? 'Expand' : '展開'} ${history.length}`}
@@ -198,7 +198,9 @@ export function ParticipantQuestionHistory({
                         question={question}
                         screenshot={screenshot || null}
                       />
-                    ) : null}
+                    ) : question.type === 'camera_poll' ? null : (
+                      <p className="muted">{english ? 'No answer submitted' : '未作答'}</p>
+                    )}
                     {/* Sits below what the student handed in, never instead of
                         it: this is what the AI made of the question, and it is
                         worth reading precisely because their own answer is
