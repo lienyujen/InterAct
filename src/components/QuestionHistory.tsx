@@ -58,7 +58,7 @@ export function QuestionHistory({
             >
               <span>第 {number} 題</span>
               <strong>{question.prompt_text || question.title}</strong>
-              <small>{answerCounts[question.id] || 0} 份作答</small>
+              <small>{answerCounts[question.id] || 0} 份作答{question.target_participant_ids && ` · 分組 ${question.target_participant_ids.length} 人`}</small>
             </button>
           ))}
         </div>

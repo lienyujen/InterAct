@@ -98,6 +98,25 @@ async function main() {
   assert.deepEqual(Object.keys(discussion.state.QuestionScreenshots), ['first-shot', 'second-shot'])
   assert.equal(discussion.state.HistoryAnswers.length, 0)
   assert.equal(discussion.state.HistoryQuestions.find(question => question.id === 'old-poll')?.status, 'stopped')
+  const targeted = client(997)
+  targeted.session.current_question_id = 'group-poll'
+  targeted.context.fixtureQuestions = [
+    { id: 'group-poll', type: 'poll', status: 'active', target_participant_ids: ['student-997'] },
+    { id: 'other-poll', type: 'poll', status: 'stopped', target_participant_ids: ['student-998'] },
+    { id: 'my-board', type: 'board', status: 'active', target_participant_ids: ['student-997'] },
+    { id: 'other-board', type: 'board', status: 'active', target_participant_ids: ['student-998'] },
+  ]
+  await targeted.context.load()
+  assert.equal(targeted.state.Question.id, 'group-poll')
+  assert.deepEqual(Array.from(targeted.state.BoardQuestions, board => board.id), ['my-board'])
+  assert.deepEqual(Array.from(targeted.state.HistoryQuestions, item => item.id), ['group-poll'])
+  const outside = client(996)
+  outside.session.current_question_id = 'group-poll'
+  outside.context.fixtureQuestions = targeted.context.fixtureQuestions
+  await outside.context.load()
+  assert.equal(outside.state.Question, null)
+  assert.equal(outside.state.BoardQuestions.length, 0)
+  assert.equal(outside.state.HistoryQuestions.length, 0)
   const supplement = client(999)
   supplement.context.fixtureQuestions = [
     { id: 'quiz', type: 'custom_quiz', status: 'active', created_at: '2026-11-12T01:00:00Z', screenshot_id: 'shot' },

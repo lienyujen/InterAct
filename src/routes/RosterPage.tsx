@@ -1,3 +1,4 @@
+import { ManualClassroomGroups } from '../components/ManualClassroomGroups'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { ArrowDownWideNarrow, CircleCheck, ClipboardList, Hand, Plus, UserMinus, Users, X } from 'lucide-react'
@@ -59,6 +60,7 @@ export function RosterPage() {
   const [events, setEvents] = useState<SessionEvent[]>([])
   const [sort, setSort] = useState<SortMode>('engagement')
   const [roster, setRoster] = useState<ClassRoster | null>(null)
+  const [groupsOpen, setGroupsOpen] = useState(false)
   const [managerOpen, setManagerOpen] = useState(false)
   const [busyId, setBusyId] = useState('')
   const [pendingRemoval, setPendingRemoval] = useState<{ id: string; name: string } | null>(null)
@@ -401,10 +403,13 @@ export function RosterPage() {
             <Hand size={14} />{raisedCount}
           </button>
         )}
+        <button className="roster-sort" type="button" aria-expanded={groupsOpen} onClick={() => setGroupsOpen(open => !open)}>手動分組</button>
         <button className="roster-sort" type="button" title="切換排序" onClick={cycleSort}>
           <ArrowDownWideNarrow size={14} />{sortLabels[sort]}
         </button>
       </div>
+
+      {groupsOpen && <ManualClassroomGroups key={sessionId} sessionId={sessionId} participants={participants} onlineIds={onlineParticipantIds} />}
 
       {activeQuestion && (
         <p className="roster-hint">派題中：未作答者以橘色標示</p>
@@ -416,6 +421,7 @@ export function RosterPage() {
           {sortedRows.map((row) => {
             const participation = row.participation
             const pending = Boolean(activeQuestion) && row.online
+              && (!activeQuestion?.target_participant_ids || Boolean(participation && activeQuestion.target_participant_ids.includes(participation.participant.id)))
               && !participation?.answeredQuestionIds.has(activeQuestion?.id || '')
             // Away for a stretch rather than a moment between tabs.
             const distracted = row.online && (participation?.awayMs || 0) >= 2 * 60_000

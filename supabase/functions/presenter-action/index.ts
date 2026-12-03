@@ -284,6 +284,54 @@ Deno.serve(async (req) => {
       : null
     if (!keyRecord && !owner) return jsonResponse({ message: '講者權限驗證失敗。' }, 403)
 
+    if (action === 'get_group_score_records') {
+      async function readPages<T>(query: (start: number, end: number) => PromiseLike<{ data: T[] | null; error: unknown }>) {
+        const rows: T[] = []
+        const size = 500
+        for (let offset = 0; ; offset += size) {
+          const { data, error } = await query(offset, offset + size - 1)
+          if (error) throw error
+          rows.push(...(data || []))
+          if (!data || data.length < size) return rows
+        }
+      }
+      const [attempts, uploads, posts] = await Promise.all([
+        readPages((start, end) => supabase.from('quiz_attempts').select('question_id, participant_id, submitted_at, status, total_score, max_score')
+          .eq('session_id', sessionId).order('id').range(start, end)),
+        readPages((start, end) => supabase.from('file_responses').select('question_id, participant_id, submitted_at, analysis_status, analysis_json')
+          .eq('session_id', sessionId).order('submitted_at').order('id').range(start, end)),
+        readPages((start, end) => supabase.from('board_posts').select('question_id, participant_id, deleted_at, reply_to')
+          .eq('session_id', sessionId).is('deleted_at', null).order('id').range(start, end)),
+      ])
+      return jsonResponse({ attempts, uploads, posts })
+    }
+
+    if (action === 'check_group_dispatch') {
+      const { error } = await supabase.from('questions').select('target_participant_ids').eq('session_id', sessionId).limit(1)
+      if (error) throw error
+      return jsonResponse({ supported: true })
+    }
+
+    let groupAudience: { target_participant_ids?: string[]; assignment_audience?: string[] } = {}
+    if (['create_question', 'create_custom_quiz', 'create_file_request'].includes(action) &&
+        input.targetParticipantIds !== undefined) {
+      const targets = input.targetParticipantIds
+      if (!Array.isArray(targets) || !targets.length || targets.length > 5000 || !targets.every(validUuid)) {
+        return jsonResponse({ message: '請選擇至少一位有效學員。' }, 400)
+      }
+      const ids = [...new Set<string>(targets)]
+      for (let index = 0; index < ids.length; index += 100) {
+        const batch = ids.slice(index, index + 100)
+        const { data, error } = await supabase.from('participants').select('id')
+          .eq('session_id', sessionId).is('removed_at', null).in('id', batch)
+        if (error) throw error
+        if (data?.length !== batch.length) {
+          return jsonResponse({ message: '派送名單已有變更，請重新預覽組別。' }, 409)
+        }
+      }
+      groupAudience = { target_participant_ids: ids, assignment_audience: ids }
+    }
+
     if (action === 'get_written_grades' || action === 'get_session_written_grades') {
       if (action === 'get_written_grades' && !validUuid(input.questionId)) {
         return jsonResponse({ message: '題目資料格式不正確。' }, 400)
@@ -513,6 +561,7 @@ Deno.serve(async (req) => {
       if (stopPreviousError) throw stopPreviousError
       const { data: question, error } = await supabase.from('questions').insert({
         session_id: sessionId,
+        ...groupAudience,
         type: 'file_upload',
         status: 'active',
         title: '檔案上傳',
@@ -732,6 +781,7 @@ Deno.serve(async (req) => {
       const { data: pendingQuestion, error: questionError } = await supabase.from('questions').insert({
         id: questionId,
         session_id: sessionId,
+        ...groupAudience,
         screenshot_id: fromSharedFile ? null : screenshotId,
         type: 'custom_quiz',
         status: 'active',
@@ -1126,6 +1176,7 @@ Deno.serve(async (req) => {
         .insert({
           session_id: sessionId,
           screenshot_id: screenshotId,
+          ...groupAudience,
           type,
           status: writtenGrading ? 'draft' : type === 'camera_poll' ? 'stopped' : 'active',
           ...(writtenGrading ? { written_grading: true } : {}),

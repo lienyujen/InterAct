@@ -61,6 +61,7 @@ export function ParticipantBoard({ locale, participant, participantToken, questi
   const [editDraft, setEditDraft] = useState('')
 
   const revealed = Boolean(question.board_revealed_at)
+  const grouped = Boolean(question.target_participant_ids)
   const locked = session.status !== 'active'
   const open = question.status === 'active' && !locked
   // Reactions outlive the discussion. A closed board is still worth reading,
@@ -100,6 +101,16 @@ export function ParticipantBoard({ locale, participant, participantToken, questi
   // not have to be guarded here.
   const loadWall = useCallback(async () => {
     if (!isSupabaseConfigured || !revealed) return
+    if (grouped) {
+      try {
+        const data = await invoke({ action: 'get_group_board_wall', questionId: question.id })
+        setWall((data?.posts || []) as BoardPost[])
+        setReactions((data?.reactions || []) as BoardReaction[])
+      } catch {
+        // The next refresh can recover from a temporary network error.
+      }
+      return
+    }
     const supabase = requireSupabase()
     const [{ data: posts }, { data: reacted }] = await Promise.all([
       supabase.from('board_posts').select('*').eq('question_id', question.id).order('created_at'),
@@ -107,7 +118,7 @@ export function ParticipantBoard({ locale, participant, participantToken, questi
     ])
     setWall(withPublicUrls(supabase, (posts || []) as BoardPost[]))
     setReactions((reacted || []) as BoardReaction[])
-  }, [question.id, revealed])
+  }, [grouped, invoke, question.id, revealed])
 
   useEffect(() => { void loadMine() }, [loadMine])
   useEffect(() => { void loadWall() }, [loadWall])
@@ -115,19 +126,29 @@ export function ParticipantBoard({ locale, participant, participantToken, questi
   useEffect(() => {
     if (!isSupabaseConfigured || !revealed || !pageVisible || session.status !== 'active') return
     const supabase = requireSupabase()
+    if (grouped) {
+      const channel = supabase.channel(`group-board:${question.id}`)
+        .on('broadcast', { event: 'refresh' }, () => { void loadWall() })
+        .subscribe(status => { if (status === 'SUBSCRIBED') void loadWall() })
+      const timer = window.setInterval(() => void loadWall(), 20_000 + Math.random() * 5000)
+      return () => {
+        window.clearInterval(timer)
+        void supabase.removeChannel(channel)
+      }
+    }
     const channel = supabase
       .channel(`board:${question.id}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'board_posts', filter: `question_id=eq.${question.id}` }, () => { void loadWall() })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'board_reactions', filter: `session_id=eq.${session.id}` }, () => { void loadWall() })
       .subscribe()
     return () => { void supabase.removeChannel(channel) }
-  }, [loadWall, question.id, revealed, session.id, session.status, pageVisible])
+  }, [grouped, loadWall, question.id, revealed, session.id, session.status, pageVisible])
 
   // A card is written straight to the table, the way a danmaku message is, so
   // it is on the wall the moment it is sent rather than after a round trip
   // through a function that would only repeat what the policy already checks.
   const post = useCallback(async (card: Partial<BoardPost> & { kind: BoardPostKind }) => {
-    const { error: insertError } = await requireSupabase().from('board_posts').insert({
+    const insert = requireSupabase().from('board_posts').insert({
       session_id: session.id,
       question_id: question.id,
       participant_id: participant.id,
@@ -135,10 +156,12 @@ export function ParticipantBoard({ locale, participant, participantToken, questi
       anonymous_at_display: session.anonymous_enabled,
       ...card,
     })
+    if (grouped) insert.setHeader('x-interact-participant-token', participantToken)
+    const { error: insertError } = await insert
     if (insertError) throw insertError
     await loadMine()
     await loadWall()
-  }, [loadMine, loadWall, participant.id, participant.name, question.id, session.anonymous_enabled, session.id])
+  }, [grouped, loadMine, loadWall, participant.id, participant.name, participantToken, question.id, session.anonymous_enabled, session.id])
 
   async function submitText() {
     const body = draft.trim()

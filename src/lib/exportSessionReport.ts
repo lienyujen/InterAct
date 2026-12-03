@@ -394,13 +394,15 @@ export async function exportSessionReport(data: SessionReportData, analysis: Ses
     { header: '截圖網址', key: 'screenshotUrl', width: 48 },
   ]
   data.questions.forEach((question, index) => {
-    const questionAnswers = data.answers.filter((answer) => answer.question_id === question.id)
+    const recipients = question.target_participant_ids
+    const recipientCount = recipients?.length ?? data.participants.length
+    const questionAnswers = data.answers.filter(answer => answer.question_id === question.id && (!recipients || recipients.includes(answer.participant_id)))
     const rating = question.type === 'rating' ? ratingStats(questionAnswers.filter(answer => answer.round === question.answer_round)) : null
     const assessed = questionAnswers.filter((answer) => answer.is_correct !== null)
     const questionAnalysis = analysisMap.get(question.id)
     const quiz = quizByQuestion.get(question.id)
     if (quiz) {
-      const quizAttempts = data.customQuizResults.attempts.filter((attempt) => attempt.quiz_id === quiz.id)
+      const quizAttempts = data.customQuizResults.attempts.filter(attempt => attempt.quiz_id === quiz.id && (!recipients || recipients.includes(attempt.participant_id)))
       const quizItems = data.customQuizResults.items.filter((item) => item.quiz_id === quiz.id)
       for (const item of quizItems) {
         const itemAnswers = data.customQuizResults.answers.filter((answer) => answer.item_id === item.id)
@@ -417,7 +419,7 @@ export async function exportSessionReport(data: SessionReportData, analysis: Ses
           options: item.options.join('\n'),
           correctAnswer: key?.accepted_answers.join('、') || key?.rubric || '',
           answerCount: itemAnswers.length,
-          responseRate: data.participants.length ? quizAttempts.length / data.participants.length : 0,
+          responseRate: recipientCount ? quizAttempts.length / recipientCount : 0,
           correctRate: scored.length ? correct.length / scored.length : '',
           analysis: questionAnalysis?.response_analysis.understanding_summary || '',
           misconceptions: questionAnalysis?.response_analysis.misconceptions.join('\n') || '',
@@ -444,7 +446,7 @@ export async function exportSessionReport(data: SessionReportData, analysis: Ses
         : question.options.join('、'),
       correctAnswer: question.correct_answers?.length ? question.correct_answers.join('、') : question.correct_answer || '',
       answerCount: question.type === 'camera_poll' ? question.camera_result?.totalDetected || 0 : questionAnswers.length,
-      responseRate: data.participants.length ? questionAnswers.length / data.participants.length : 0,
+      responseRate: recipientCount ? new Set(questionAnswers.map(answer => answer.participant_id)).size / recipientCount : 0,
       correctRate: assessed.length ? assessed.filter((answer) => answer.is_correct).length / assessed.length : '',
       analysis: question.type === 'camera_poll' && question.camera_result
         ? [question.camera_result.notes, ...(question.camera_result.paperResponses || []).map((text, paperIndex) => `白紙 ${paperIndex + 1}：${text || '文字不清楚／無法讀取'}`)].filter(Boolean).join('\n')

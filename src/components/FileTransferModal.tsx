@@ -1,3 +1,5 @@
+import { GroupDispatchPicker } from './GroupDispatchPicker'
+import type { GroupDispatchRoster } from './GroupDispatchPicker'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { DragEvent } from 'react'
@@ -19,11 +21,12 @@ type Props = {
   onClose: () => void
   onShareFiles: (files: File[]) => Promise<void>
   onDeleteSharedFile: (fileId: string) => Promise<void>
-  onStartCollect: (promptText: string) => Promise<void>
+  groupRoster: GroupDispatchRoster
+  onStartCollect: (promptText: string, targetParticipantIds?: string[]) => Promise<void>
   onStopCollect: () => Promise<void>
   onRefreshResponses: () => Promise<void>
   onAnalyzeResponse: (responseId: string) => Promise<void>
-  onCreateFileQuiz: (fileId: string, settings: CustomQuizSettings) => Promise<void>
+  onCreateFileQuiz: (fileId: string, settings: CustomQuizSettings, targetParticipantIds?: string[]) => Promise<void>
 }
 
 function formatSize(bytes: number) {
@@ -60,6 +63,7 @@ export function FileTransferModal({
   onClose,
   onShareFiles,
   onDeleteSharedFile,
+  groupRoster,
   onStartCollect,
   onStopCollect,
   onRefreshResponses,
@@ -77,6 +81,12 @@ export function FileTransferModal({
   const [quizCount, setQuizCount] = useState('auto')
   const [quizType, setQuizType] = useState<QuizRequestedType>('random')
   const [quizDirection, setQuizDirection] = useState('')
+
+  const [collectionTargets, setCollectionTargets] = useState<string[]>()
+  const [quizTargets, setQuizTargets] = useState<string[]>()
+
+  useEffect(() => { if (tab !== 'collect' || collectQuestion?.status === 'active') setCollectionTargets(undefined) }, [tab, collectQuestion?.status])
+  useEffect(() => { if (!quizFile) setQuizTargets(undefined) }, [quizFile])
 
   const collecting = collectQuestion?.status === 'active'
 
@@ -219,13 +229,14 @@ export function FileTransferModal({
                 onChange={(event) => setPrompt(event.target.value)}
               />
             </label>
+            {!collecting && <GroupDispatchPicker roster={groupRoster} onChange={setCollectionTargets} />}
             <div className="file-transfer-controls">
               {collecting ? (
                 <button disabled={busy} type="button" onClick={() => void guard(onStopCollect)}>
                   <Square size={16} />停止收件
                 </button>
               ) : (
-                <button disabled={busy} type="button" onClick={() => void guard(() => onStartCollect(prompt))}>
+                <button disabled={busy || collectionTargets?.length === 0} type="button" onClick={() => void guard(() => onStartCollect(prompt, collectionTargets))}>
                   <Send size={16} />派送上傳功能
                 </button>
               )}
@@ -334,14 +345,15 @@ export function FileTransferModal({
             onSubmit={(event) => {
               event.preventDefault()
               const direction = quizDirection.trim()
-              if (!direction) return
+              if (!direction || quizTargets?.length === 0) return
               const file = quizFile
               setQuizFile(null)
-              void guard(() => onCreateFileQuiz(file.id, quizSettingsFrom(quizCount, quizType, direction)))
+              void guard(() => onCreateFileQuiz(file.id, quizSettingsFrom(quizCount, quizType, direction), quizTargets))
             }}
           >
             <h2 id="file-quiz-title">自訂測驗</h2>
             <p className="muted">以「{quizFile.name}」為教材出題，派送後學生端會立刻看到題目。</p>
+            <GroupDispatchPicker roster={groupRoster} onChange={setQuizTargets} />
             <CustomQuizFields
               count={quizCount}
               direction={quizDirection}
@@ -354,7 +366,7 @@ export function FileTransferModal({
               <button className="ghost-button" type="button" onClick={() => setQuizFile(null)}>
                 <X size={17} />取消
               </button>
-              <button disabled={busy || !quizDirection.trim()} type="submit">
+              <button disabled={busy || !quizDirection.trim() || quizTargets?.length === 0} type="submit">
                 <Sparkles size={17} />AI 出題並派送
               </button>
             </div>

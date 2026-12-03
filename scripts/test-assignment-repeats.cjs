@@ -2,7 +2,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const vm = require('node:vm')
 const ts = require('typescript')
-const { randomUUID: uuid } = require('node:crypto')
+const { createHash, randomUUID: uuid } = require('node:crypto')
 const compile = source => ts.transpile(source, { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX })
 function load(file) { const exports = {}; vm.runInNewContext(compile(fs.readFileSync(file, 'utf8')), { exports }); return exports }
 async function main() {
@@ -60,9 +60,10 @@ async function main() {
   }
   const sql = fs.readFileSync('supabase/migrations/20261122010831_assignment_repeats_progress.sql', 'utf8')
   const boardsSql = fs.readFileSync('supabase/migrations/20261203060619_keep_multiple_boards_open.sql', 'utf8')
+  const groupedSql = fs.readFileSync('supabase/migrations/20261203142933_grouped_question_dispatch.sql', 'utf8')
   const writtenSql = fs.readFileSync('supabase/migrations/20261202015559_written_question_grading.sql', 'utf8')
   const schema = fs.readFileSync('supabase/schema.sql', 'utf8').replaceAll('\r','')
-  for (const migration of [sql.replace("and (type<>'board' or source.type='board');", "and type<>'board';"), boardsSql, writtenSql]) assert.ok(schema.includes(migration.replaceAll('\r','').trim()))
+  for (const migration of [sql.replace("and (type<>'board' or source.type='board');", "and type<>'board';"), boardsSql, writtenSql, groupedSql]) assert.ok(schema.includes(migration.replaceAll('\r','').trim()))
   if (process.env.INTERACT_PGLITE) {
     const { PGlite } = require(process.env.INTERACT_PGLITE)
     const db = new PGlite()
@@ -75,6 +76,13 @@ async function main() {
     await db.exec(sql); await db.exec(sql)
     await db.exec(boardsSql); await db.exec(boardsSql)
     await db.exec(writtenSql); await db.exec(writtenSql)
+    await db.exec(`
+      create schema realtime;
+      create table public.test_broadcasts(payload jsonb, event text, topic text);
+      create function realtime.send(payload jsonb, event text, topic text, private boolean)
+      returns void language sql as $$ insert into public.test_broadcasts select payload, event, topic; $$;
+    `)
+    await db.exec(groupedSql); await db.exec(groupedSql)
     const session = uuid(), other = uuid(), a = uuid(), b = uuid(), late = uuid()
     await db.query("insert into sessions(id,title,code) values ($1,'test','test-a'),($2,'other','test-b')", [session, other])
     await db.query("insert into participants(id,session_id,name,device_id) values ($1,$3,'A','a'),($2,$3,'B','b')", [a,b,session])
@@ -193,6 +201,47 @@ async function main() {
     const { rows: cards } = await db.query('select question_id, count(*)::int as count from board_posts where session_id=$1 group by question_id', [other])
     assert.deepEqual(Object.fromEntries(cards.map(row => [row.question_id, row.count])), { [firstBoard.id]: 2, [secondBoard.id]: 4 })
     await db.exec('reset role')
+    const groupPoll = await question('poll')
+    await db.query("update questions set target_participant_ids=array[$2::uuid] where id=$1", [groupPoll.id, a])
+    await db.query("update participants set last_seen_at=now()-interval '1 day' where id=$1", [a])
+    assert.deepEqual((await read(groupPoll)).expectedIds, [a], 'Offline assigned learners count, online outsiders do not')
+    const repeatedGroupPoll = await repeat(groupPoll)
+    assert.deepEqual(repeatedGroupPoll.target_participant_ids, [a])
+    assert.deepEqual((await read(repeatedGroupPoll)).expectedIds, [a])
+    const testToken = 'assigned-participant-token'
+    await db.query('insert into participant_session_keys(participant_id,token_hash) values ($1,$2)',
+      [a,createHash('sha256').update(testToken).digest('hex')])
+    await db.exec('set role anon')
+    await assert.rejects(db.query(rawInsert, [session, repeatedGroupPoll.id, b]), /row-level security/)
+    const groupAnswer = "insert into answers(session_id,question_id,participant_id,participant_name,answer_value) values ($1,$2,$3,'A','A')"
+    await assert.rejects(db.query(groupAnswer, [session,repeatedGroupPoll.id,a]), /row-level security/)
+    await db.query("select set_config('request.headers',$1,false)", [JSON.stringify({ 'x-interact-participant-token': testToken })])
+    await db.query(groupAnswer, [session,repeatedGroupPoll.id,a])
+    await db.exec('reset role')
+    assert.deepEqual((await read(repeatedGroupPoll)).submittedIds, [a])
+
+    const groupBoard = await question('board')
+    await db.query("update questions set target_participant_ids=array[$2::uuid], board_formats=array['text'], board_revealed_at=now() where id=$1", [groupBoard.id,a])
+    const groupedCard = async (person, name, parent = null, id = uuid()) => db.query(
+      "insert into board_posts(id,session_id,question_id,participant_id,participant_name,kind,body,reply_to) values ($1,$2,$3,$4,$5,'text','Group post',$6)",
+      [id,session,groupBoard.id,person,name,parent],
+    )
+    await db.exec('set role anon')
+    const rootCard = uuid()
+    await groupedCard(a,'A',null,rootCard)
+    await groupedCard(a,'A',rootCard)
+    await assert.rejects(groupedCard(b,'B'), /row-level security/)
+    await assert.rejects(groupedCard(b,'B',rootCard), /row-level security/)
+    assert.equal((await db.query('select count(*)::int n from board_posts where question_id=$1',[groupBoard.id])).rows[0].n,0)
+    await db.exec('reset role')
+    assert.equal((await db.query('select count(*)::int n from board_posts where question_id=$1',[groupBoard.id])).rows[0].n,2)
+    const boardEvents = (await db.query('select payload,event,topic from test_broadcasts')).rows
+    assert.deepEqual(boardEvents, Array.from({length:2}, () => ({payload:{}, event:'refresh', topic:`group-board:${groupBoard.id}`})))
+    const groupedWritten = await question('short_answer')
+    await db.query("update questions set written_grading=true, target_participant_ids=array[$2::uuid] where id=$1",[groupedWritten.id,a])
+    assert.equal(await submitWritten(groupedWritten, b, 1, 'Unassigned answer'), null)
+    assert.equal((await submitWritten(groupedWritten, a, 1, 'Assigned answer')).created,true)
+    console.log('PASS: group assignment membership, offline denominator, preserved repeat scope, and grouped board posting and reading rules')
     await db.close()
     console.log('PASS: two boards accept posts and replies after a new poll, individual stop and course end prevent writes, existing discussions remain readable')
     console.log('PASS: real Postgres fresh attempts for all response types, quiz/key cloning, preserved answers, duplicate protection, session isolation and audience/offline counts')

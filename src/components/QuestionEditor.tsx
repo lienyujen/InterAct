@@ -1,3 +1,5 @@
+import { GroupDispatchPicker } from './GroupDispatchPicker'
+import type { GroupDispatchRoster } from './GroupDispatchPicker'
 import { Plus, Send, Sparkles, Trash2, X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import type { BoardPostKind, CameraPollResult, QuestionType, QuizRequestedType } from '../types'
@@ -13,6 +15,7 @@ type Props = {
   error?: string
   open: boolean
   previewUrl: string | null
+  groupRoster: GroupDispatchRoster
   onCancel: () => void
   // Reads the screenshot and proposes the items; nothing is dispatched by it.
   onGenerate: (direction: string) => Promise<GeneratedItems>
@@ -28,6 +31,7 @@ export type QuestionKey = { choices: string[]; correctValues: string[] }
 // Everything the dialog decided, in one piece.
 export type DispatchRequest = {
   type: QuestionType
+  targetParticipantIds?: string[]
   options: string[]
   allowMultiple: boolean
   promptText: string
@@ -87,7 +91,7 @@ const questionTypes: Array<{ type: QuestionType; label: string }> = [
   { type: 'pronunciation', label: '朗讀發音' },
 ]
 
-export function QuestionEditor({ error, open, previewUrl, onCancel, onCreate, onGenerate }: Props) {
+export function QuestionEditor({ error, open, previewUrl, groupRoster, onCancel, onCreate, onGenerate }: Props) {
   const [type, setType] = useState<QuestionType>('multiple_choice')
   const [options, setOptions] = useState(['A', 'B', 'C', 'D'])
   const [allowMultiple, setAllowMultiple] = useState(false)
@@ -200,6 +204,10 @@ export function QuestionEditor({ error, open, previewUrl, onCancel, onCreate, on
     }
   }
 
+  const [targetParticipantIds, setTargetParticipantIds] = useState<string[]>()
+  useEffect(() => { if (!open) setTargetParticipantIds(undefined) }, [open])
+  const groupIncomplete = targetParticipantIds?.length === 0
+
   function moveItem(index: number, delta: number) {
     setItems((current) => {
       const target = index + delta
@@ -218,10 +226,12 @@ export function QuestionEditor({ error, open, previewUrl, onCancel, onCreate, on
         className="modal question-modal"
         onSubmit={(event) => {
           event.preventDefault()
+          if (groupIncomplete) return
           if (type === 'custom_quiz') {
             const direction = quizDirection.trim()
             if (!direction) return
             onCreate({
+              targetParticipantIds,
               type,
               options: [],
               allowMultiple: false,
@@ -243,6 +253,7 @@ export function QuestionEditor({ error, open, previewUrl, onCancel, onCreate, on
           }
           const dispatchOptions = type === 'ordering' ? shuffled(items) : finalOptions
           onCreate({
+            targetParticipantIds,
             type: isBoard ? 'board' : type,
             options: dispatchOptions,
             allowMultiple: editableOptions && allowMultiple,
@@ -275,15 +286,17 @@ export function QuestionEditor({ error, open, previewUrl, onCancel, onCreate, on
         <h2>截圖派題</h2>
         {previewUrl && <img alt="截圖預覽" className="capture-preview" src={previewUrl} />}
         {error && <p className="error">{error}</p>}
+        <GroupDispatchPicker roster={groupRoster} onChange={setTargetParticipantIds} />
         <div className="type-grid">
           {questionTypes.map((item) => (
             <button
               className={`${type === item.type ? 'selected-type' : 'ghost-button'}${item.type === 'send_screen' ? ' send-screen-type' : ''}`}
+              disabled={item.type === 'camera_poll' && groupIncomplete}
               key={item.type}
               type="button"
               onClick={() => {
                 if (item.type !== 'camera_poll') { setType(item.type); return }
-                onCreate({ type: 'camera_poll', options: ['A', 'B', 'C', 'D'],
+                onCreate({ type: 'camera_poll', targetParticipantIds, options: ['A', 'B', 'C', 'D'],
                   cameraGestureMap: ['一根手指', '兩根手指', '三根手指', '四根手指'],
                   promptText: promptText.trim(), allowMultiple: false,
                   timing: { prepareSeconds: null, answerSeconds: null }, key: { choices: [], correctValues: [] },
@@ -634,7 +647,7 @@ export function QuestionEditor({ error, open, previewUrl, onCancel, onCreate, on
             <X size={17} />取消
           </button>
           <button
-            disabled={(type === 'custom_quiz' && !quizDirection.trim())
+            disabled={groupIncomplete || (type === 'custom_quiz' && !quizDirection.trim())
               || (type === 'ordering' && !sliceImage && items.length < 2)
               || (type === 'camera_poll' && (finalOptions.length < 2 || finalOptions.some((_, index) => !cameraGestureMap[index]?.trim())))
               }

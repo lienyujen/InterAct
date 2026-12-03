@@ -200,6 +200,9 @@ export function PresenterPage() {
     window.addEventListener('online', refresh); document.addEventListener('visibilitychange', refresh)
     return () => { active = false; if (timer !== null) window.clearInterval(timer); window.removeEventListener('online', refresh); document.removeEventListener('visibilitychange', refresh) }
   }, [sessionId, currentAssignmentId, currentAssignmentStatus, currentAssignmentType])
+  const resultOnlineCount = question?.target_participant_ids
+    ? onlineParticipants.filter(member => question.target_participant_ids?.includes(member.id)).length
+    : onlineParticipants.length
   const pending = submissionProgress?.questionId === currentAssignmentId ? pendingAssignment(submissionProgress)
     : currentAssignment && !['send_screen','board','camera_poll'].includes(currentAssignment.type)
       ? { pending: [], total: 0, closed: currentAssignment.status !== 'active', questionId: currentAssignment.id } : null
@@ -1022,6 +1025,15 @@ export function PresenterPage() {
     return data as GeneratedItems
   }
 
+  async function assertGroupDispatchAvailable(targetParticipantIds?: string[]) {
+    if (!targetParticipantIds) return
+    const presenterToken = getPresenterToken(sessionId)
+    const { data, error } = await requireSupabase().functions.invoke('presenter-action', {
+      body: { action: 'check_group_dispatch', sessionId, presenterToken },
+    })
+    if (error || data?.supported !== true) throw new Error('請先更新 Supabase 後端以使用分組派題。')
+  }
+
   async function uploadQuestionScreenshot(file: File, request: DispatchRequest) {
     const { type, allowMultiple, promptText, timing, key, maxPins, sentenceMode, shareScreenshot, quizSettings } = request
     const options = request.options
@@ -1030,6 +1042,7 @@ export function PresenterPage() {
     setBusy(true)
     try {
       const supabase = requireSupabase()
+      if (request.targetParticipantIds) await assertGroupDispatchAvailable(request.targetParticipantIds)
       // Reuses the upload the AI already read, when there was one.
       if (request.writtenAssessment) {
         const { error: supportError } = await supabase.functions.invoke('presenter-action', {
@@ -1064,6 +1077,7 @@ export function PresenterPage() {
       const { data, error } = await supabase.functions.invoke('presenter-action', {
         body: type === 'custom_quiz' ? {
           action: 'create_custom_quiz',
+          targetParticipantIds: request.targetParticipantIds,
           sessionId,
           presenterToken,
           screenshotId: prepared.screenshotId,
@@ -1073,6 +1087,7 @@ export function PresenterPage() {
           requestedType: quizSettings?.requestedType || 'random',
         } : {
           action: 'create_question',
+          targetParticipantIds: request.targetParticipantIds,
           sessionId,
           presenterToken,
           screenshotId: prepared.screenshotId,
@@ -1492,7 +1507,8 @@ export function PresenterPage() {
         allowMultiple: false, timing: { prepareSeconds: null, answerSeconds: null }, key: { choices: [], correctValues: [] },
         sliceCount: null, sliceHasAnswer: false, sentenceMode: false, shareScreenshot: true, maxPins: null,
         boardFormats: [], boardMaxPosts: null, boardSelfPaced: false, cameraGestureMap: question.camera_gesture_map,
-        cameraPreset: question.camera_result?.mode === 'poster' ? 'poster' : 'choice' }
+        cameraPreset: question.camera_result?.mode === 'poster' ? 'poster' : 'choice',
+        targetParticipantIds: question.target_participant_ids || undefined }
       setCameraPollRequest(request); setCameraPollResult(null); setCameraPollError(''); setControlsOpen(true)
       if (window.interactDesktop) {
         localStorage.setItem(`interact:camera-draft:${sessionId}`, JSON.stringify(request))
@@ -1762,10 +1778,13 @@ export function PresenterPage() {
       if (error) throw error
 
       const target = questions.find(item => item.id === questionId)
-      const unansweredIds = optionCandidates((data || []) as Answer[], onlineParticipants, target?.answer_round || 1)
+      const eligible = target?.target_participant_ids
+        ? onlineParticipants.filter(participant => target.target_participant_ids?.includes(participant.id))
+        : onlineParticipants
+      const unansweredIds = optionCandidates((data || []) as Answer[], eligible, target?.answer_round || 1)
 
       if (!unansweredIds.length) {
-        setAnalysisError('目前線上學生皆已作答此題。')
+        setAnalysisError('目前沒有符合本題資格且未作答的線上學員。')
         return
       }
       await invokeLottery(unansweredIds)
@@ -1878,12 +1897,14 @@ export function PresenterPage() {
 
   // Same question type and the same result view as a screenshot quiz; only the
   // material Gemini reads is different.
-  async function createFileQuiz(fileId: string, settings: CustomQuizSettings) {
+  async function createFileQuiz(fileId: string, settings: CustomQuizSettings, targetParticipantIds?: string[]) {
     const presenterToken = requirePresenterToken()
     setBusy(true)
     try {
+      if (targetParticipantIds) await assertGroupDispatchAvailable(targetParticipantIds)
       const data = await callPresenter({
         action: 'create_custom_quiz',
+        targetParticipantIds,
         sessionId,
         presenterToken,
         sharedFileId: fileId,
@@ -1998,12 +2019,13 @@ export function PresenterPage() {
     return () => { cancelled = true }
   }, [question?.id, question?.type, sessionId])
 
-  async function startFileCollect(promptText: string) {
+  async function startFileCollect(promptText: string, targetParticipantIds?: string[]) {
     const presenterToken = requirePresenterToken()
     setBusy(true)
     try {
+      if (targetParticipantIds) await assertGroupDispatchAvailable(targetParticipantIds)
       const data = await callPresenter({
-        action: 'create_file_request', sessionId, presenterToken, promptText,
+        action: 'create_file_request', sessionId, presenterToken, promptText, targetParticipantIds,
       }, '無法派送檔案上傳。')
       setCollectQuestion(data.question as Question)
       if (!data?.question) throw new Error('未回傳上傳作答題目。')
@@ -2221,7 +2243,7 @@ export function PresenterPage() {
           <CustomQuizResult
             onNextRound={nextRound}
             anonymousEnabled={session.anonymous_enabled}
-            onlineCount={onlineParticipants.length}
+            onlineCount={question.target_participant_ids?.length ?? onlineParticipants.length}
             question={question}
             results={quizResults}
             isCurrentQuestion={question?.id === session.current_question_id}
@@ -2242,7 +2264,7 @@ export function PresenterPage() {
           fileResponses={questionFileResponses}
           gradeProgress={gradeProgress}
           isCurrentQuestion={question?.id === session.current_question_id}
-          onlineCount={onlineParticipants.length}
+          onlineCount={resultOnlineCount}
           question={question}
           screenshotUrl={questionScreenshotUrl}
           onAnalyze={analyzeQuestion}
@@ -2307,6 +2329,7 @@ export function PresenterPage() {
         </div>
       )}
       <QuestionEditor
+        groupRoster={{ sessionId, participants }}
         error={analysisError}
         open={editorOpen}
         previewUrl={capturePreviewUrl}
@@ -2333,6 +2356,7 @@ export function PresenterPage() {
       />
       {fileTransferOpen && (
         <FileTransferModal
+          groupRoster={{ sessionId, participants }}
           busy={busy}
           collectQuestion={collectQuestion}
           fileBusyId={fileBusyId}

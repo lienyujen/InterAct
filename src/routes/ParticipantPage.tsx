@@ -219,7 +219,8 @@ export function ParticipantPage() {
     setSharedContents((sharedContentData || []) as SharedContent[])
     setBuzzerEvent((buzzerData as BuzzerSessionEvent | null) || null)
     const participantAnswers = (allAnswers || []) as Answer[]
-    const questions = (allQuestions || []) as Question[]
+    const canSeeQuestion = (item: Question) => !item.target_participant_ids || item.target_participant_ids.includes(participantId)
+    const questions = ((allQuestions || []) as Question[]).filter(canSeeQuestion)
     const boards = questions.filter(item => item.type === 'board')
     const history = questions.filter(item => item.type !== 'board' && item.type !== 'send_screen' && item.status !== 'draft')
     setHistoryAnswers(participantAnswers)
@@ -277,17 +278,19 @@ export function ParticipantPage() {
     if (nextSession?.current_question_id) {
       const cachedQuestion = ((allQuestions || []) as Question[]).find(item => item.id === nextSession.current_question_id)
       const dispatched = cachedQuestion || (await read(`questions:${nextSession.current_question_id}`, () => supabase.from('questions').select('*').eq('id', nextSession.current_question_id!).single())).data
-      const questionData = screenDispatchQuestion(dispatched as Question | null, (allQuestions || []) as Question[])
-      const supporting = supportingScreenQuestion(questionData, (allQuestions || []) as Question[])
+      const current = dispatched as Question | null
+      const questionData = screenDispatchQuestion(current, questions)
+      const visibleQuestion = questionData && canSeeQuestion(questionData) ? questionData : null
+      const supporting = supportingScreenQuestion(visibleQuestion || current, questions)
       if (supporting?.screenshot_id) {
         const { data, error } = await read(`screenshots:${supporting.screenshot_id}`, () => supabase.from('screenshots').select('*').eq('id', supporting.screenshot_id!).single())
         if (requestId !== loadSequence.current) return
         if (!error) setSupportingScreen(data as Screenshot | null)
       } else setSupportingScreen(null)
       // The initial snapshot already includes every answer and every round.
-      const answerData = participantAnswers.filter(item => item.question_id === questionData?.id)
+      const answerData = participantAnswers.filter(item => item.question_id === visibleQuestion?.id)
       if (requestId !== loadSequence.current) return
-      const nextQuestion = questionData as Question | null
+      const nextQuestion = visibleQuestion
       setQuestion(nextQuestion)
       // Only this round counts as answered. Once the teacher opens another one,
       // the student is unanswered again and the form comes back.
@@ -675,20 +678,19 @@ export function ParticipantPage() {
     const answerValues = Array.isArray(value) ? value : null
     const singleValue = Array.isArray(value) ? null : value
     try {
-      const { data, error: insertError } = await requireSupabase()
-        .from('answers')
-        .insert({
-          session_id: sessionId,
-          question_id: question.id,
-          participant_id: participant.id,
-          participant_name: participant.name,
-          answer_value: isShortAnswer ? null : singleValue,
-          answer_values: isShortAnswer ? null : answerValues,
-          answer_text: isShortAnswer ? singleValue : null,
-          round: question.answer_round,
-        })
-        .select('*')
-        .single()
+      if (question.target_participant_ids && !participantToken) return
+      const insert = requireSupabase().from('answers').insert({
+        session_id: sessionId,
+        question_id: question.id,
+        participant_id: participant.id,
+        participant_name: participant.name,
+        answer_value: isShortAnswer ? null : singleValue,
+        answer_values: isShortAnswer ? null : answerValues,
+        answer_text: isShortAnswer ? singleValue : null,
+        round: question.answer_round,
+      }).select('*').single()
+      if (question.target_participant_ids && participantToken) insert.setHeader('x-interact-participant-token', participantToken)
+      const { data, error: insertError } = await insert
       if (insertError) throw insertError
       readCache.current.invalidate('answers')
       setAnswer(data as Answer)

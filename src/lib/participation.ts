@@ -50,24 +50,28 @@ export type ParticipationRow = {
   enrolledMs: number
 }
 
+export type ParticipationQuiz = Pick<QuizAttempt, 'question_id' | 'participant_id' | 'submitted_at' | 'status' | 'total_score' | 'max_score'>
+export type ParticipationUpload = Pick<FileResponse, 'question_id' | 'participant_id' | 'submitted_at' | 'analysis_status' | 'analysis_json'>
+export type ParticipationPost = Pick<BoardPost, 'question_id' | 'participant_id' | 'deleted_at' | 'reply_to'>
+
 type Input = {
   participants: Participant[]
   questions: Question[]
   answers: Answer[]
   messages: Message[]
-  quizAttempts: QuizAttempt[]
+  quizAttempts: ParticipationQuiz[]
   // Wins from the buzzer round, which live in session_events rather than in
   // answers — being first on the buzzer is the same kind of quick as being
   // first to submit.
   buzzerWins?: Map<string, number>
   // Marked uploads. Only rows the presenter actually paid to mark carry a
   // score, so an unmarked class simply scores as it did before.
-  uploadMarks?: FileResponse[]
+  uploadMarks?: ParticipationUpload[]
   // Cards on a 討論板. They are answers — a student who put three things on the
   // wall has taken part in that question — but they live in their own table, so
   // without them the roster reported everyone as 未作答 no matter how much they
   // had written.
-  boardPosts?: BoardPost[]
+  boardPosts?: ParticipationPost[]
   // When the class finished. The absence clock stops here, so a report opened
   // next week does not count the intervening week as time away. Null while the
   // class is still running, which is what the live roster passes.
@@ -88,8 +92,7 @@ export function participationRows(input: Input): ParticipationRow[] {
     quizAttempts: repeats.latest(input.quizAttempts), uploadMarks: repeats.latest(input.uploadMarks || []),
     boardPosts: input.boardPosts?.map(post => ({ ...post, question_id: repeats.root(post.question_id) })),
   }
-  const askedIds = new Set(answerableQuestions(input.questions).map((question) => question.id))
-  const askedCount = askedIds.size
+  const asked = answerableQuestions(input.questions)
 
   // Being among the first to answer is the part of "keen" that a raw count
   // misses, so the earliest few on each question are noted.
@@ -228,7 +231,9 @@ export function participationRows(input: Input): ParticipationRow[] {
     else if (focusStreakMs >= 10 * 60_000) score += 10
 
     const badges: Badge[] = []
-    if (askedCount >= 3 && answeredQuestionIds.size >= askedCount) {
+    const assigned = asked.filter(question => !question.target_participant_ids || question.target_participant_ids.includes(participant.id))
+    const askedCount = assigned.length
+    if (askedCount >= 3 && assigned.every(question => answeredQuestionIds.has(question.id))) {
       badges.push({ key: 'perfect', icon: '🏅', label: '全勤', detail: `${askedCount} 題全數作答` })
     }
     if (quickCount >= 3 || buzzerWins >= 2) {

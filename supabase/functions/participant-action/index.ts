@@ -38,13 +38,13 @@ async function verifyParticipant(
   const tokenHash = await hashParticipantToken(participantToken)
   const { data } = await supabase
     .from('participant_session_keys')
-    .select('participant_id, participants!inner(id, session_id, name, hand_raised_at)')
+    .select('participant_id, participants!inner(id, session_id, name, hand_raised_at, removed_at)')
     .eq('participant_id', participantId)
     .eq('token_hash', tokenHash)
     .eq('participants.session_id', sessionId)
     .maybeSingle()
-  const participant = data?.participants as unknown as { id: string; session_id: string; name: string; hand_raised_at: string | null } | null
-  return participant || null
+  const participant = data?.participants as unknown as { id: string; session_id: string; name: string; hand_raised_at: string | null; removed_at?: string | null } | null
+  return participant?.removed_at ? null : participant || null
 }
 
 Deno.serve(async (req) => {
@@ -165,9 +165,10 @@ Deno.serve(async (req) => {
       const questionId = typeof input.questionId === 'string' ? input.questionId : ''
       if (!validUuid(questionId)) return jsonResponse({ message: '測驗資料格式不正確。' }, 400)
       const { data: question, error: questionError } = await supabase.from('questions')
-        .select('id, session_id, status, type, title').eq('id', questionId).eq('session_id', sessionId).maybeSingle()
+        .select('id, session_id, status, type, title, target_participant_ids').eq('id', questionId).eq('session_id', sessionId).maybeSingle()
       if (questionError) throw questionError
       if (!question || question.type !== 'custom_quiz') return jsonResponse({ message: '找不到自訂測驗。' }, 404)
+      if (question.target_participant_ids && !question.target_participant_ids.includes(participantId)) return jsonResponse({ message: '這一題沒有派送給你。' }, 403)
       const { data: quiz, error: quizError } = await supabase.from('quizzes').select('*')
         .eq('question_id', questionId).eq('session_id', sessionId).maybeSingle()
       if (quizError) throw quizError
@@ -345,12 +346,13 @@ Deno.serve(async (req) => {
       if (!values.length) return jsonResponse({ message: '請先完成作答。' }, 400)
 
       const { data: question, error: questionError } = await supabase.from('questions')
-        .select('id, type, status, options, answer_round, answer_seconds, started_at')
+        .select('id, type, status, options, answer_round, answer_seconds, started_at, target_participant_ids')
         .eq('id', questionId).eq('session_id', sessionId).maybeSingle()
       if (questionError) throw questionError
       if (!question || !['ordering', 'matching'].includes(question.type)) {
         return jsonResponse({ message: '找不到這一題。' }, 404)
       }
+      if (question.target_participant_ids && !question.target_participant_ids.includes(participantId)) return jsonResponse({ message: '這一題沒有派送給你。' }, 403)
       if (question.status !== 'active') return jsonResponse({ message: '本題已停止作答。' }, 409)
       // The insert policy enforces the deadline for answers the browser writes
       // directly, but this path runs as service_role and skips it, so the same
@@ -398,7 +400,7 @@ Deno.serve(async (req) => {
     // the checking. The three actions here are the ones a policy cannot do,
     // because each of them turns on knowing WHICH student is asking — and all
     // a policy can see is that the row names somebody in this session.
-    if (['prepare_board_upload', 'get_my_board_posts', 'withdraw_board_post', 'edit_board_post', 'toggle_board_reaction'].includes(action)) {
+    if (['prepare_board_upload', 'get_group_board_wall', 'get_my_board_posts', 'withdraw_board_post', 'edit_board_post', 'toggle_board_reaction'].includes(action)) {
       const participant = await verifyParticipant(supabase, sessionId, participantId, participantToken)
       if (!participant) return jsonResponse({ message: '學員權限驗證失敗，請重新掃描 QR Code 加入。' }, 403)
 
@@ -406,6 +408,29 @@ Deno.serve(async (req) => {
       // a student's own cards have to come back through here. After it is
       // revealed the page reads the wall directly and this still answers,
       // which is what lets the composer show "you have used 2 of 3" either way.
+      if (action === 'get_group_board_wall') {
+        const questionId = typeof input.questionId === 'string' ? input.questionId : ''
+        if (!validUuid(questionId)) return jsonResponse({ message: '題目資料不正確。' }, 400)
+        const { data: groupBoard, error: boardError } = await supabase.from('questions')
+          .select('target_participant_ids, board_revealed_at').eq('id', questionId).eq('session_id', sessionId)
+          .eq('type', 'board').maybeSingle()
+        if (boardError) throw boardError
+        if (!groupBoard?.target_participant_ids?.includes(participantId)) return jsonResponse({ message: '這一題沒有派送給你。' }, 403)
+        if (!groupBoard.board_revealed_at) return jsonResponse({ posts: [], reactions: [] })
+        const { data: posts, error: postsError } = await supabase.from('board_posts')
+          .select('*').eq('question_id', questionId).eq('session_id', sessionId).order('created_at')
+        if (postsError) throw postsError
+        const reactions = []
+        const ids = (posts || []).map(post => post.id)
+        for (let index = 0; index < ids.length; index += 100) {
+          const { data, error } = await supabase.from('board_reactions')
+            .select('post_id, participant_id, emoji').in('post_id', ids.slice(index, index + 100))
+          if (error) throw error
+          reactions.push(...(data || []))
+        }
+        return jsonResponse({ posts: attachBoardUrls(supabase, posts || []), reactions })
+      }
+
       if (action === 'get_my_board_posts') {
         const questionId = typeof input.questionId === 'string' ? input.questionId : ''
         if (!validUuid(questionId)) return jsonResponse({ message: '題目資料不正確。' }, 400)
@@ -428,9 +453,10 @@ Deno.serve(async (req) => {
         const questionId = typeof input.questionId === 'string' ? input.questionId : ''
         if (!validUuid(questionId)) return jsonResponse({ message: '題目資料不正確。' }, 400)
         const { data: question, error: questionError } = await supabase.from('questions')
-          .select('id, status, type, board_formats').eq('id', questionId).eq('session_id', sessionId).maybeSingle()
+          .select('id, status, type, board_formats, target_participant_ids').eq('id', questionId).eq('session_id', sessionId).maybeSingle()
         if (questionError) throw questionError
         if (!question || question.type !== 'board') return jsonResponse({ message: '找不到這個討論板。' }, 404)
+        if (question.target_participant_ids && !question.target_participant_ids.includes(participantId)) return jsonResponse({ message: '這一題沒有派送給你。' }, 403)
         if (question.status !== 'active') return jsonResponse({ message: '討論板已經結束。' }, 409)
 
         const kind = typeof input.kind === 'string' ? input.kind : ''
@@ -526,9 +552,9 @@ Deno.serve(async (req) => {
         return jsonResponse({ message: '不能對自己的貼文按讚。' }, 409)
       }
       const { data: board } = await supabase.from('questions')
-        .select('board_revealed_at').eq('id', post.question_id).maybeSingle()
+        .select('board_revealed_at, target_participant_ids').eq('id', post.question_id).maybeSingle()
       if (!board?.board_revealed_at) return jsonResponse({ message: '討論板還沒有開放瀏覽。' }, 409)
-
+      if (board.target_participant_ids && !board.target_participant_ids.includes(participantId)) return jsonResponse({ message: '這一題沒有派送給你。' }, 403)
       const { data: existing } = await supabase.from('board_reactions')
         .select('post_id').eq('post_id', postId).eq('participant_id', participantId).eq('emoji', emoji).maybeSingle()
       if (existing) {
@@ -555,9 +581,10 @@ Deno.serve(async (req) => {
       const questionId = typeof input.questionId === 'string' ? input.questionId : ''
       if (!validUuid(questionId)) return jsonResponse({ message: '題目資料不正確。' }, 400)
       const { data: question, error: questionError } = await supabase.from('questions')
-        .select('id, type, status').eq('id', questionId).eq('session_id', sessionId).maybeSingle()
+        .select('id, type, status, target_participant_ids').eq('id', questionId).eq('session_id', sessionId).maybeSingle()
       if (questionError) throw questionError
       if (!question) return jsonResponse({ message: '找不到這一題。' }, 404)
+      if (question.target_participant_ids && !question.target_participant_ids.includes(participantId)) return jsonResponse({ message: '這一題沒有派送給你。' }, 403)
       // While it is still open the key is still the answer.
       if (question.status === 'active') return jsonResponse({ correctValues: [] })
       const { data, error } = await supabase.from('question_keys')
@@ -600,11 +627,12 @@ Deno.serve(async (req) => {
       const questionId = typeof input.questionId === 'string' ? input.questionId : ''
       if (!validUuid(questionId)) return jsonResponse({ message: '題目資料不正確。' }, 400)
       const { data: question, error: questionError } = await supabase.from('questions')
-        .select('id, status, type').eq('id', questionId).eq('session_id', sessionId).maybeSingle()
+        .select('id, status, type, target_participant_ids').eq('id', questionId).eq('session_id', sessionId).maybeSingle()
       if (questionError) throw questionError
       if (!question || !['file_upload', 'drawing'].includes(question.type)) {
         return jsonResponse({ message: '找不到檔案上傳題。' }, 404)
       }
+      if (question.target_participant_ids && !question.target_participant_ids.includes(participantId)) return jsonResponse({ message: '這一題沒有派送給你。' }, 403)
       if (question.status !== 'active') return jsonResponse({ message: '教師已停止收件。' }, 409)
 
       const fileName = typeof input.fileName === 'string' ? input.fileName.trim().slice(0, 200) : ''
@@ -683,7 +711,7 @@ Deno.serve(async (req) => {
 
       const { data: question, error: questionError } = await supabase
         .from('questions')
-        .select('id, session_id, screenshot_id, type, status, prompt_text')
+        .select('id, session_id, screenshot_id, type, status, prompt_text, target_participant_ids')
         .eq('id', questionId)
         .eq('session_id', sessionId)
         .maybeSingle()
@@ -691,6 +719,7 @@ Deno.serve(async (req) => {
       if (!question || !['pronunciation', 'oral_response'].includes(question.type)) {
         return jsonResponse({ message: '找不到錄音題目。' }, 404)
       }
+      if (question.target_participant_ids && !question.target_participant_ids.includes(participantId)) return jsonResponse({ message: '這一題沒有派送給你。' }, 403)
 
       if (action === 'get_recording_result') {
         const { data: response, error } = await supabase

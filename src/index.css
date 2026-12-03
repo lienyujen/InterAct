@@ -7402,3 +7402,35 @@ h2 {
 .control-panel .metric-row { flex-wrap: wrap; gap: 8px; }
 .control-panel .metric { flex-wrap: wrap; min-width: 0; }
 .submission-counter summary { white-space: nowrap; }
+
+.group-dispatch, .manual-classroom-groups {
+  margin-block: .75rem;
+  padding: .75rem;
+  border: 1px solid currentColor;
+  border-radius: .6rem;
+}
+
+.group-dispatch legend, .group-dispatch-preview > strong {
+  font-weight: 650;
+}
+
+.group-dispatch-options, .group-dispatch-option, .manual-group-members > label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem;
+  margin-block: .4rem;
+}
+
+.group-dispatch-options input[type="number"] {
+  width: 5rem;
+}
+
+.group-dispatch-preview ul, .manual-group-members {
+  max-height: 12rem;
+  overflow: auto;
+}
+
+.manual-group-members > label {
+  justify-content: space-between;
+}

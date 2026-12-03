@@ -52,15 +52,18 @@ function harness({ native = true, fail = false, cameraFail = false } = {}) {
   }
   context.requireSupabase = () => ({ functions: { invoke: async (_name, { body }) => {
     calls.push(body.action)
+    if (body.targetParticipantIds) state.targetParticipantIds = body.targetParticipantIds
+    if (body.action === 'check_group_dispatch') return { data: { supported: !fail } }
     return fail ? { error: Error('failed') } : { data: { question: created(body.questionType || 'custom_quiz') } }
   } } })
   context.callPresenter = async body => {
     calls.push(body.action)
+    if (body.targetParticipantIds) state.targetParticipantIds = body.targetParticipantIds
     if (fail) throw Error('failed')
     return { question: created(body.action === 'create_file_request' ? 'file_upload' : 'custom_quiz') }
   }
   vm.createContext(context)
-  for (const name of ['returnToClassView', 'showDispatchedQuestion', 'cancelCameraPoll', 'uploadQuestionScreenshot', 'createScreenshotQuestion', 'createFileQuiz', 'startFileCollect', 'publishCameraPoll']) {
+  for (const name of ['returnToClassView', 'showDispatchedQuestion', 'cancelCameraPoll', 'assertGroupDispatchAvailable', 'uploadQuestionScreenshot', 'createScreenshotQuestion', 'createFileQuiz', 'startFileCollect', 'publishCameraPoll']) {
     vm.runInContext(compile(declaration(name)) + `;globalThis.${name}=${name}`, context)
   }
   return { context, state, calls, created }
@@ -84,6 +87,13 @@ async function main() {
     assert(!calls.includes('camera-window'), `Only camera dispatch may open a large native window: ${type}`)
     assert.equal(state.busy, false)
   }
+  const grouped = harness()
+  await grouped.context.createScreenshotQuestion({ ...request('poll'), targetParticipantIds: ['selected'] })
+  assert.deepEqual(grouped.state.targetParticipantIds, ['selected'])
+  assert.ok(grouped.calls.indexOf('check_group_dispatch') < grouped.calls.indexOf('create_question'))
+  const outdated = harness({ fail: true })
+  await outdated.context.createScreenshotQuestion({ ...request('poll'), targetParticipantIds: ['selected'] })
+  assert.equal(outdated.calls.includes('create_question'), false, 'An unconfigured backend must never silently send a group question to everyone')
   const discussions = harness()
   discussions.context.showDispatchedQuestion({ id: 'first-board', type: 'board', status: 'active' })
   discussions.context.showDispatchedQuestion({ id: 'second-board', type: 'board', status: 'active' })
@@ -92,12 +102,30 @@ async function main() {
     assert.equal(discussions.state.questions.find(item => item.id === id).status, 'active')
   }
   assert.equal(discussions.state.questions.find(item => item.id === 'old').status, 'stopped')
+  const groupsModule = { exports: {} }
+  vm.runInNewContext(compile(fs.readFileSync('src/lib/classroomGroups.ts', 'utf8')), groupsModule)
+  const { splitClassroomRandomly, splitClassroomByScore } = groupsModule.exports
+  const people = Array.from({ length: 23 }, (_, index) => ({ id: String(index), online: index % 2 === 0 }))
+  const randomGroups = Object.values(splitClassroomRandomly(people, 5, () => 0.5))
+  assert.deepEqual(randomGroups.map(group => group.length), [5, 5, 5, 4, 4])
+  assert.deepEqual(new Set(randomGroups.flat()), new Set(people.map(person => person.id)))
+  assert.deepEqual(Object.keys(splitClassroomRandomly(people, 24)), [])
+  const scoreGroups = splitClassroomByScore([
+    { id: 'offline-top', score: 25 }, { id: 'tie-a', score: 20 }, { id: 'tie-b', score: 20 },
+    { id: 'zero', score: 0 }, { id: 'new', score: null },
+  ])
+  assert.deepEqual(Array.from(scoreGroups.分數前半), ['offline-top', 'tie-a', 'tie-b'])
+  assert.deepEqual(Array.from(scoreGroups.分數後半), ['zero'])
+  assert.deepEqual(Array.from(scoreGroups.尚無計分紀錄), ['new'])
   const sliced = harness()
   await sliced.context.createScreenshotQuestion({ ...request('ordering'), sliceCount: 4 })
   assertMenu(sliced.state)
   for (const method of ['createFileQuiz', 'startFileCollect']) {
     const h = harness()
-    await h.context[method]('file', { direction: 'quiz' })
+    if (method === 'createFileQuiz') await h.context.createFileQuiz('file', { direction: 'quiz' }, ['group-member'])
+    else await h.context.startFileCollect('file', ['group-member'])
+    assert.deepEqual(h.state.targetParticipantIds, ['group-member'])
+    assert.ok(h.calls.includes('check_group_dispatch'))
     assertMenu(h.state)
     assert.equal(h.state.question.type, method === 'createFileQuiz' ? 'custom_quiz' : 'file_upload')
     assert.equal(h.state.questions.find(item => item.id === 'wall').status, 'active')
