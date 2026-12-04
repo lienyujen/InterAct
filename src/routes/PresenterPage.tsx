@@ -43,7 +43,7 @@ import { isSupabaseConfigured, requireSupabase } from '../lib/supabase'
 import { useStandingsBroadcast } from '../lib/standings'
 import { useSessionPresence } from '../lib/useSessionPresence'
 import type { AiSummary, Answer, AudioResponse, BuzzerSessionEvent, CameraPollResult as CameraPollResultData, ExitTicket, FileResponse, SharedFile, LotterySessionEvent, Participant, PresenterQuizResults, Question, QuestionAnalysis, Session, SessionEvent } from '../types'
-import { useParams } from 'react-router-dom'
+import { useNavigate, useParams } from 'react-router-dom'
 import type { RealtimeChannel } from '@supabase/supabase-js'
 
 function microphoneErrorMessage(error: unknown) {
@@ -71,7 +71,9 @@ function readableRealtimeError(message: string) {
 
 export function PresenterPage() {
   const { sessionId = '' } = useParams()
+  const navigate = useNavigate()
   const [session, setSession] = useState<Session | null>(null)
+  const [loadError, setLoadError] = useState('')
   const [participants, setParticipants] = useState<Participant[]>([])
   const [questions, setQuestions] = useState<Question[]>([])
   const [answerCounts, setAnswerCounts] = useState<Record<string, number>>({})
@@ -295,9 +297,17 @@ export function PresenterPage() {
 
   const reload = useRef(createCoalescedLoader())
   const loadAll = useCallback(() => reload.current(async () => {
-    if (!isSupabaseConfigured || !sessionId || navigator.onLine === false) return
+    if (!isSupabaseConfigured || !sessionId) {
+      setLoadError('缺少場次或後端設定，請返回場次清單。')
+      return
+    }
+    if (navigator.onLine === false) {
+      setLoadError('目前沒有網路連線。連線恢復後會重新載入，也可按「重試」。')
+      return
+    }
     const snapshot = questionFocus.snapshot()
     try {
+    setLoadError('')
 
     const supabase = requireSupabase()
     const initial = await Promise.all([
@@ -310,13 +320,17 @@ export function PresenterPage() {
     const readError = initial.find((result) => result.error)?.error
     if (readError) throw readError
     const [{ data: sessionData }, { data: participantData }, { data: questionListData }, { data: answerQuestionData }, { data: exitTicketData }] = initial
-    if (!sessionData) return
+    if (!sessionData) {
+      setLoadError('找不到這個場次，或這台電腦沒有讀取權限。請返回場次清單確認。')
+      return
+    }
 
     const nextSession = sessionData as Session | null
     const nextQuestions = (questionListData || []) as Question[]
     const focus = questionFocus.reconcile(snapshot, nextSession?.current_question_id || null, nextQuestions.map(item => item.id))
     if (!focus) return
     setSession(nextSession)
+    setLoadError('')
     setParticipants((participantData || []) as Participant[])
     setQuestions(nextQuestions)
     setExitTickets((exitTicketData || []) as ExitTicket[])
@@ -396,7 +410,11 @@ export function PresenterPage() {
       setAnalysis(null)
     }
     } catch (error) {
-      logDiagnostic('presenter_reload_failed', { message: error instanceof Error ? error.message : String(error) })
+      const message = error && typeof error === 'object' && 'message' in error
+        ? String(error.message)
+        : String(error)
+      logDiagnostic('presenter_reload_failed', { message })
+      setLoadError(`讀取場次失敗：${message}`)
       // Keep the last successful classroom snapshot while reconnecting.
     }
   }), [questionFocus, sessionId])
@@ -2177,6 +2195,13 @@ export function PresenterPage() {
       <main className="center-page">
         <SetupNotice />
         <p className="muted">載入講者頁...</p>
+        {loadError && (
+          <div role="alert">
+            <p className="error">{loadError}</p>
+            <button type="button" onClick={() => void loadAll()}>重試</button>
+            <button type="button" onClick={() => navigate('/presenter/new', { state: { openSessionManager: true } })}>返回場次清單</button>
+          </div>
+        )}
       </main>
     )
   }

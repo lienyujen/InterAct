@@ -48,7 +48,7 @@ async function main() {
   const context = {
     useCallback: fn => fn, isSupabaseConfigured: true, sessionId: 'class', loadingRef: { current: false }, navigator: { onLine: true },
     messageCutoffRef: { current: '' }, requireSupabase: () => ({ from: () => query }),
-    setSession: () => sessionWrites++, mergeMessages: () => messageWrites++,
+    setLoadError() {}, setSession: () => sessionWrites++, mergeMessages: () => messageWrites++,
   }
   const loadOverlay = callable('src/routes/DesktopOverlayPage.tsx', 'loadOverlay', context)
   await loadOverlay()
