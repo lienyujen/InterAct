@@ -104,12 +104,10 @@ async function main() {
   assert.equal(discussions.state.questions.find(item => item.id === 'old').status, 'stopped')
   const groupsModule = { exports: {} }
   vm.runInNewContext(compile(fs.readFileSync('src/lib/classroomGroups.ts', 'utf8')), groupsModule)
-  const { splitClassroomRandomly, splitClassroomByScore } = groupsModule.exports
-  const people = Array.from({ length: 23 }, (_, index) => ({ id: String(index), online: index % 2 === 0 }))
-  const randomGroups = Object.values(splitClassroomRandomly(people, 5, () => 0.5))
-  assert.deepEqual(randomGroups.map(group => group.length), [5, 5, 5, 4, 4])
-  assert.deepEqual(new Set(randomGroups.flat()), new Set(people.map(person => person.id)))
-  assert.deepEqual(Object.keys(splitClassroomRandomly(people, 24)), [])
+  const { splitClassroomByScore } = groupsModule.exports
+  const picker = fs.readFileSync('src/components/GroupDispatchPicker.tsx', 'utf8')
+  assert.doesNotMatch(picker, /value="random"/)
+  for (const mode of ['', 'score', 'manual']) assert.ok(picker.includes('<option value="' + mode + '">'))
   const scoreGroups = splitClassroomByScore([
     { id: 'offline-top', score: 25 }, { id: 'tie-a', score: 20 }, { id: 'tie-b', score: 20 },
     { id: 'zero', score: 0 }, { id: 'new', score: null },
@@ -180,6 +178,32 @@ async function main() {
 
   // Execute the real stop-query expressions, without invoking Gemini or a DB.
   const backendText = fs.readFileSync('supabase/functions/presenter-action/index.ts', 'utf8')
+  const createQuestion = backendText.split("if (action === 'create_question')")[1].split("if (action === 'stop_question')")[0]
+  const translationTask = createQuestion.slice(createQuestion.indexOf('function translateAfterPublish'), createQuestion.indexOf('// A plain screen'))
+  const writes = []
+  const tasks = []
+  let finishTranslation
+  const query = { update(value) { writes.push(value); return this }, eq() { return this } }
+  const translationContext = {
+    EdgeRuntime: { waitUntil: promise => tasks.push(promise) },
+    translateQuestion: () => new Promise(resolve => { finishTranslation = resolve }),
+    supabase: { from: () => query }, titles: { poll: '投票題' }, type: 'poll', promptText: '問題',
+    translatable: ['甲'], sessionId: 'session',
+  }
+  vm.runInNewContext(compile(translationTask + ";translateAfterPublish('question')"), translationContext)
+  assert.equal(tasks.length, 1)
+  assert.equal(writes.length, 0, 'Publishing does not await translation')
+  finishTranslation({ en: { prompt_text: 'Question', options: ['A'] } })
+  await tasks[0]
+  assert.equal(writes[0].translations.en.prompt_text, 'Question')
+  vm.runInNewContext(compile(translationTask + ";translateAfterPublish('question')"), {
+    ...translationContext, translateQuestion: async () => { throw new Error('Translation unavailable') },
+    errorDetail: error => error.message, console: { error() {} },
+  })
+  await tasks[1]
+  assert.equal(writes.length, 1, 'Failure leaves the published question untouched')
+  assert.ok(createQuestion.indexOf('translateAfterPublish(question.id)') > createQuestion.indexOf('if (publishError)'))
+  assert.ok(createQuestion.lastIndexOf('translateAfterPublish(question.id)') > createQuestion.indexOf('if (sessionError)'))
   const backend = ts.createSourceFile('presenter-action.ts', backendText, ts.ScriptTarget.Latest, true)
   for (const action of ['create_custom_quiz', 'create_question', 'create_file_request', 'recall_question']) {
     let branch, stop

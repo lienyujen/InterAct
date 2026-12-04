@@ -1136,7 +1136,6 @@ Deno.serve(async (req) => {
       // Image tiles have no words to translate, and handing a list of URLs to the
       // translator wastes a call to get the same URLs back.
       const translatable = options.some((option) => option.startsWith('http')) ? [] : options
-      let translations = {}
       const { data: objectList, error: objectError } = await supabase.storage
         .from('interact-screenshots')
         .list(`sessions/${sessionId}/screenshots`, { search: `${screenshotId}.`, limit: 2 })
@@ -1149,10 +1148,20 @@ Deno.serve(async (req) => {
         const { data: imageUrl } = supabase.storage.from('interact-screenshots').getPublicUrl(storagePath)
         promptText = await generateRatingPrompt(imageUrl.publicUrl, promptText)
       }
-      try {
-        translations = await translateQuestion(titles[type], promptText, translatable)
-      } catch (translationError) {
-        console.error('question translation failed', translationError instanceof Error ? translationError.message : translationError)
+      function translateAfterPublish(questionId: string) {
+        if (!promptText && !translatable.length) return
+        async function saveTranslation() {
+          try {
+            const translations = await translateQuestion(titles[type], promptText, translatable)
+            if (!('en' in translations)) return
+            const { error } = await supabase.from('questions').update({ translations })
+              .eq('session_id', sessionId).eq('id', questionId)
+            if (error) throw error
+          } catch (error) {
+            console.error('question translation failed', errorDetail(error, 'Unable to save translation.'))
+          }
+        }
+        EdgeRuntime.waitUntil(saveTranslation())
       }
 
       // A plain screen is supporting material, not a replacement assignment.
@@ -1194,7 +1203,6 @@ Deno.serve(async (req) => {
           title: titles[type],
           prompt_text: promptText || null,
           options,
-          translations,
           allow_multiple: allowMultiple,
           prepare_seconds: prepareSeconds,
           answer_seconds: answerSeconds,
@@ -1222,6 +1230,7 @@ Deno.serve(async (req) => {
           if (discarded?.length) await supabase.from('screenshots').delete().eq('id', screenshotId)
           throw publishError
         }
+        translateAfterPublish(question.id)
         return jsonResponse({ question: published })
       }
 
@@ -1254,6 +1263,7 @@ Deno.serve(async (req) => {
         .eq('id', sessionId)
         .eq('status', 'active')
       if (sessionError) throw sessionError
+      translateAfterPublish(question.id)
       return jsonResponse({ question })
     }
 

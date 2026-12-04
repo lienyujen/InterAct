@@ -20,7 +20,7 @@ export function ManualClassroomGroups({ sessionId, participants, onlineIds, stat
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const groups = state?.groups || []
-  const legacy = !state ? readClassroomGroups(sessionId, 'manual') : {}
+  const legacy = !state ? readClassroomGroups(sessionId) : {}
   const hasLegacy = Object.keys(legacy).length > 0
 
   async function change(operation: string, fields: Record<string, unknown> = {}) {
