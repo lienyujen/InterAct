@@ -88,6 +88,7 @@ jobs:
           node scripts/test-live-standing-sync.cjs
           node scripts/test-taskbar-icon.cjs
           node scripts/test-gemini-models.cjs
+          node scripts/test-openrouter-fallback.cjs
           node scripts/test-session-removed.cjs
           node scripts/test-rating-question.cjs
           node scripts/test-dispatch-navigation.cjs
