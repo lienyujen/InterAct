@@ -44,7 +44,7 @@ function harness({ native = true, fail = false, cameraFail = false } = {}) {
       openCameraPoll: async () => { calls.push('camera-window'); if (cameraFail) throw Error('cannot open') },
     } : undefined },
   }
-  for (const name of ['Session', 'Questions', 'SelectedQuestionId', 'Question', 'Answers', 'AudioResponses', 'QuizResults', 'Analysis', 'OrderingKey',
+  for (const name of ['LoadError', 'Session', 'Questions', 'SelectedQuestionId', 'Question', 'Answers', 'AudioResponses', 'QuizResults', 'Analysis', 'OrderingKey',
     'QuestionScreenshotUrl', 'EditorOpen', 'FileTransferOpen', 'TextDispatchOpen', 'SettingsOpen', 'EndClassConfirmOpen', 'CloseConfirmOpen',
     'ControlsOpen', 'CaptureFile', 'CapturePreviewUrl', 'Busy', 'AnalysisError', 'CameraPollRequest', 'CameraPollResult', 'CameraPollError', 'CollectQuestion', 'FileResponses', 'Participants', 'ExitTickets', 'AnswerCounts']) {
     const key = name[0].toLowerCase() + name.slice(1)
@@ -175,6 +175,33 @@ async function main() {
   release()
   await pending
   assert.equal(stale.state.session.current_question_id, 'new-confirmed', 'Late snapshot must not restore previous activity')
+
+  // Execute the real loader for recoverable first-load failures.
+  for (const scenario of ['offline', 'unconfigured', 'missing', 'database']) {
+    const h = harness()
+    h.context.navigator.onLine = scenario !== 'offline'
+    h.context.isSupabaseConfigured = scenario !== 'unconfigured'
+    h.context.requireSupabase = () => ({ from: () => {
+      const q = { select: () => q, eq: () => q, order: () => q, single: () => q,
+        then: resolve => Promise.resolve({ data: null, error: scenario === 'database' ? { message: 'Database unavailable' } : null }).then(resolve) }
+      return q
+    } })
+    vm.runInContext(compile(declaration('loadAll')) + ';globalThis.loadAll=loadAll', h.context)
+    await h.context.loadAll()
+    assert.equal(typeof h.state.loadError, 'string', scenario)
+    assert.ok(h.state.loadError.length > 0, scenario)
+    if (scenario === 'database') assert.match(h.state.loadError, /Database unavailable/)
+    if (scenario === 'offline') {
+      h.context.navigator.onLine = true
+      h.context.requireSupabase = () => ({ from: () => {
+        const q = { select: () => q, eq: () => q, order: () => q, single: () => q,
+          then: resolve => Promise.resolve({ data: null, error: null }).then(resolve) }
+        return q
+      } })
+      await h.context.loadAll()
+      assert.match(h.state.loadError, /找不到/, 'Retry replaces the stale offline error with the current result')
+    }
+  }
 
   // Execute the real stop-query expressions, without invoking Gemini or a DB.
   const backendText = fs.readFileSync('supabase/functions/presenter-action/index.ts', 'utf8')
