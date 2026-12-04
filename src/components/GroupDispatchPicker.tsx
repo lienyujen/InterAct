@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
-import type { Participant } from '../types'
+import type { ClassroomGroupState, Participant } from '../types'
 import { readClassroomGroups, saveClassroomGroups, splitClassroomByScore, splitClassroomRandomly } from '../lib/classroomGroups'
 import { loadClassroomGroupScores } from '../lib/classroomGroupScores'
 import type { ClassroomGroups } from '../lib/classroomGroups'
 
-export type GroupDispatchRoster = { sessionId: string; participants: Participant[] }
+export type GroupDispatchRoster = { sessionId: string; participants: Participant[]; manual?: ClassroomGroupState | null }
 type Mode = 'manual' | 'score' | 'random'
 
 export function GroupDispatchPicker({ roster, onChange }: {
@@ -13,12 +13,16 @@ export function GroupDispatchPicker({ roster, onChange }: {
 }) {
   const { sessionId, participants } = roster
   const [mode, setMode] = useState<Mode | ''>('')
-  const [groups, setGroups] = useState<ClassroomGroups>({})
+  const [savedGroups, setGroups] = useState<ClassroomGroups>({})
   const [selected, setSelected] = useState<string[]>([])
   const [count, setCount] = useState('2')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const members = useMemo(() => participants.filter(participant => !participant.removed_at), [participants])
+  const manual = mode === 'manual' ? roster.manual : null
+  const groups = useMemo(() => manual ? Object.fromEntries(manual.groups.map(group => [
+    group.id, Object.keys(manual.members).filter(id => manual.members[id] === group.id),
+  ])) : savedGroups, [manual, savedGroups])
   const preview = useMemo(() => {
     const chosenIds = new Set(selected.flatMap(name => groups[name] || []))
     return members.filter(participant => chosenIds.has(participant.id))
@@ -100,16 +104,17 @@ export function GroupDispatchPicker({ roster, onChange }: {
       {mode === 'manual' && Object.keys(groups).length > 0 && (
         <p className="muted">尚未分組 {members.filter(member => !Object.values(groups).some(ids => ids.includes(member.id))).length} 人</p>
       )}
-      {mode && Object.entries(groups).map(([name, ids]) => {
+      {mode && <div className="group-dispatch-choices">{Object.entries(groups).map(([name, ids]) => {
+        const group = manual?.groups.find(item => item.id === name)
         const size = members.filter(member => ids.includes(member.id)).length
         return (
           <label className="group-dispatch-option" key={name}>
             <input type="checkbox" disabled={!size} checked={selected.includes(name)}
               onChange={event => setSelected(current => event.target.checked ? [...current, name] : current.filter(value => value !== name))} />
-            {name}（{size} 人）
+            <span>{group ? group.icon + ' ' + group.name : name}<small>（{size} 人）</small></span>
           </label>
         )
-      })}
+      })}</div>}
       {mode && (
         <div className="group-dispatch-preview" aria-live="polite">
           <strong>派送預覽 · {preview.length} 人（含離線）</strong>

@@ -17,6 +17,7 @@
 // it, which is what a rank is, but not who anyone is.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { groupStandings } from './classroomGroups'
 import { buzzerWinsFrom, participationRows } from './participation'
 import type { Badge } from './participation'
 import { getReportCredentials } from './presenterAuth'
@@ -24,7 +25,7 @@ import { createBatchedRefresh, createRealtimeSnapshot } from './realtimeSnapshot
 import { logDiagnostic } from './diagnostics'
 import { requireSupabase } from './supabase'
 import type {
-  Answer, BoardPost, FileResponse, Message, Participant, ParticipantPoint,
+  Answer, BoardPost, ClassroomGroupState, FileResponse, Message, Participant, ParticipantPoint,
   Question, SessionCustomQuizResults, SessionEvent,
 } from '../types'
 
@@ -34,13 +35,17 @@ export type Standing = {
   rank: number
   classSize: number
   badges: Badge[]
+  group?: { id: string; average: number; rank: number; total: number }
 }
 
 const CHANNEL = (sessionId: string) => `standings:${sessionId}`
 const REFRESH_MS = 30_000
 
 // Runs on the presenter's main window, which is open for the whole class.
-export function useStandingsBroadcast(sessionId: string, presenceKey: string) {
+export function useStandingsBroadcast(sessionId: string, presenceKey: string, groups?: ClassroomGroupState | null) {
+  const groupRef = useRef(groups)
+  groupRef.current = groups
+  const groupSignature = JSON.stringify(groups || null)
   const publishRef = useRef<(() => void) | null>(null)
   const cache = useRef(createRealtimeSnapshot())
   const fullRefresh = useRef(true)
@@ -142,6 +147,7 @@ export function useStandingsBroadcast(sessionId: string, presenceKey: string) {
     // Equal scores share a place, which is what anyone reading "第 3 名"
     // expects when two people are level — and the next place down skips, so
     // the last number still matches the size of the class.
+    const groupRanks = groupStandings(groupRef.current, totals)
     const ordered = [...totals].sort((left, right) => right.score - left.score)
     let rank = 0
     let previousScore: number | null = null
@@ -150,7 +156,8 @@ export function useStandingsBroadcast(sessionId: string, presenceKey: string) {
         rank = index + 1
         previousScore = entry.score
       }
-      return { ...entry, rank, classSize: ordered.length }
+      const groupId = groupRef.current?.members[entry.id]
+      return { ...entry, rank, classSize: ordered.length, ...(groupId && { group: groupRanks.get(groupId) }) }
     })
   }, [sessionId])
 
@@ -253,7 +260,7 @@ export function useStandingsBroadcast(sessionId: string, presenceKey: string) {
     if (!presenceKey || !publishRef.current) return
     const timer = window.setTimeout(() => publishRef.current?.(), 350)
     return () => window.clearTimeout(timer)
-  }, [presenceKey])
+  }, [presenceKey, groupSignature])
 }
 
 // Runs on each student's page. One channel, no queries, and nothing arrives

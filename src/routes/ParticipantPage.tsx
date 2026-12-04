@@ -1,3 +1,5 @@
+import { ParticipantGroupChoice } from '../components/ParticipantGroupChoice'
+import type { ClassroomGroupState } from '../types'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { classroomChanges, createClassroomReconnect } from '../lib/classroomBroadcast'
 import { screenDispatchQuestion, supportingScreenQuestion } from '../lib/screenDispatch'
@@ -165,6 +167,20 @@ export function ParticipantPage() {
   // Only once it is known. Until then nothing is said, so a page that has just
   // opened never flashes 下課中 at a class that is running.
   const onBreak = presenterOnline === false
+  const groupState = session?.classroom_groups
+  const myGroup = groupState?.groups.find(group => participantId && group.id === groupState.members[participantId])
+  const groupRank = myGroup && standing?.group?.id === myGroup.id ? standing.group : null
+
+  async function chooseClassroomGroup(choice: { groupId?: string; name?: string; round: string }) {
+    const { data, error } = await requireSupabase().functions.invoke('participant-action', {
+      body: { action: 'choose_classroom_group', sessionId, participantId, participantToken, ...choice },
+    })
+    if (error || !data?.groups) throw new Error(await participantFunctionMessage(error, '無法選組。'))
+    const next = data.groups as ClassroomGroupState
+    setSession(current => current?.classroom_groups?.round === choice.round ? { ...current, classroom_groups: next } : current)
+    readCache.current.invalidate('sessions')
+    void loadAll()
+  }
 
   // Presence in the channel is live-only; this is what the report reads later.
   useEffect(() => {
@@ -599,7 +615,9 @@ export function ParticipantPage() {
       checking = true
       try {
         const { data, error: readError } = await requireSupabase().from('sessions')
-          .select('id,current_question_id,status,danmaku_enabled,anonymous_enabled,board_question_id')
+          .select(latestSession.current?.classroom_group_revision === undefined
+            ? 'id,current_question_id,status,danmaku_enabled,anonymous_enabled,board_question_id'
+            : 'id,current_question_id,status,danmaku_enabled,anonymous_enabled,board_question_id,classroom_group_revision')
           .eq('id', sessionId).maybeSingle()
         if (!active || readError) return
         if (!data) { markSessionGone(); return }
@@ -1016,8 +1034,9 @@ export function ParticipantPage() {
         </h1>
         {participant && participantToken && (
           <div className="participant-header-side">
-            {standing && (
+            {(standing || myGroup) && (
               <div className="participant-standing">
+                {standing && <>
                 <span className="participant-score" title={participantText(locale, 'standingScore')}>
                   {standing.score} {participantText(locale, 'standingPoints')}
                 </span>
@@ -1030,6 +1049,14 @@ export function ParticipantPage() {
                     title={standing.badges.map((badge) => `${badge.label}：${badge.detail}`).join('\n')}
                   >
                     {standing.badges.map((badge) => <span key={badge.key}>{badge.icon}</span>)}
+                  </span>
+                )}
+                </>}
+                {myGroup && (
+                  <span className="participant-group-standing">
+                    <span aria-hidden="true">{myGroup.icon}</span><strong>{myGroup.name}</strong>
+                    {groupRank && <span>{locale === 'en' ? 'Avg.' : '平均'} {new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(groupRank.average)}
+                      {' · '}{locale === 'en' ? 'Rank' : '組排名'} {groupRank.rank}/{groupRank.total}</span>}
                   </span>
                 )}
               </div>
@@ -1047,6 +1074,9 @@ export function ParticipantPage() {
           </div>
         )}
       </header>
+      {participantId && participantToken && groupState?.round && session?.status === 'active' && (
+        <ParticipantGroupChoice key={groupState.round} state={groupState} participantId={participantId} locale={locale} onChoose={chooseClassroomGroup} />
+      )}
       {onBreak && (
         <section className="panel participant-break" aria-live="polite">
           <span className="participant-break-icon"><Coffee size={26} /></span>

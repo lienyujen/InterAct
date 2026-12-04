@@ -284,6 +284,17 @@ Deno.serve(async (req) => {
       : null
     if (!keyRecord && !owner) return jsonResponse({ message: '講者權限驗證失敗。' }, 403)
 
+    if (action === 'change_classroom_groups') {
+      if (!['add', 'rename', 'remove', 'assign', 'open', 'close', 'import', 'generate'].includes(input.operation)) {
+        return jsonResponse({ message: '分組操作不正確。' }, 400)
+      }
+      const { data, error } = await supabase.rpc('change_classroom_groups', {
+        target_session: sessionId, actor: null, operation: input.operation, input: input.change || {},
+      })
+      if (error) return jsonResponse({ message: error.code === 'P0001' ? error.message : '無法更新分組，請確認 Supabase 已更新。' }, 409)
+      return jsonResponse({ groups: data })
+    }
+
     if (action === 'get_group_score_records') {
       async function readPages<T>(query: (start: number, end: number) => PromiseLike<{ data: T[] | null; error: unknown }>) {
         const rows: T[] = []

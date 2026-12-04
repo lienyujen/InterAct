@@ -33,6 +33,15 @@ function load(file, globals = {}) {
 }
 
 async function main() {
+  const { groupStandings } = load('src/lib/classroomGroups.ts')
+  const groupState = { groups: ['a', 'b', 'c', 'empty'].map(id => ({ id })),
+    members: { high: 'a', offline: 'a', mid: 'b', low: 'c' } }
+  const ranks = groupStandings(groupState, [
+    { id: 'high', score: 100 }, { id: 'offline', score: 0 }, { id: 'mid', score: 50 }, { id: 'low', score: 25 },
+  ])
+  assert.deepEqual(Array.from(ranks, ([id, row]) => [id, row.average, row.rank, row.total]), [
+    ['a', 50, 1, 3], ['b', 50, 1, 3], ['c', 25, 3, 3],
+  ])
   const time = clock()
   const helpers = load('src/lib/realtimeSnapshot.ts', time.globals)
   const cache = helpers.createRealtimeSnapshot()
@@ -103,10 +112,12 @@ async function main() {
     window: { ...hookClock.globals, setInterval: fn => { intervals.push(fn); return intervals.length }, clearInterval: () => {},
       addEventListener: (event, fn) => listeners.set(event, fn), removeEventListener: event => listeners.delete(event) },
     require: name => name === 'react' ? { useRef: current => ({ current }), useCallback: fn => fn, useState: () => [null, () => {}], useEffect: fn => { const cleanup = fn(); if (cleanup) cleanups.push(cleanup) } }
-      : name.includes('participation') ? participation : name.includes('presenterAuth') ? { getReportCredentials: () => ({ sessionId: 'class', presenterToken: 'fixture' }) }
+      : name.includes('classroomGroups') ? load('src/lib/classroomGroups.ts') : name.includes('participation') ? participation : name.includes('presenterAuth') ? { getReportCredentials: () => ({ sessionId: 'class', presenterToken: 'fixture' }) }
       : name.includes('realtimeSnapshot') ? snapshots : name.includes('diagnostics') ? { logDiagnostic() {} } : { requireSupabase: () => client },
   })
-  api.useStandingsBroadcast('class', 'presence')
+  api.useStandingsBroadcast('class', 'presence', {
+    groups: [{id:'a'},{id:'b'}], members:{p0:'a',p1:'a',p2:'b'},
+  })
   await hookClock.tick(350); await hookClock.tick(1000)
   assert.equal(reads, 6); assert.equal(privateReads, 3)
   const initialScore = sent.at(-1).payload.rows.find(row => row.id === 'p0').score
@@ -119,6 +130,11 @@ async function main() {
   await hookClock.tick(1000)
   assert.equal(sent.length, sentBefore + 1)
   assert.equal(sent.at(-1).payload.rows.find(row => row.id === 'p0').score, initialScore + 1)
+  const groupsAfterAward = sent.at(-1).payload.rows
+  assert.equal(groupsAfterAward.find(row => row.id === 'p0').group.average,
+    (groupsAfterAward.find(row => row.id === 'p0').score + groupsAfterAward.find(row => row.id === 'p1').score) / 2)
+  assert.equal(groupsAfterAward.find(row => row.id === 'p0').group.total, 2)
+  assert.equal(groupsAfterAward.find(row => row.id === 'p3').group, undefined)
   assert.equal(reads, 6, 'awarding the whole class must do zero extra database reads')
   assert.equal(privateReads, 3)
   const beforeUnchanged = sent.length

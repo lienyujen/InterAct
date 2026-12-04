@@ -61,9 +61,10 @@ async function main() {
   const sql = fs.readFileSync('supabase/migrations/20261122010831_assignment_repeats_progress.sql', 'utf8')
   const boardsSql = fs.readFileSync('supabase/migrations/20261203060619_keep_multiple_boards_open.sql', 'utf8')
   const groupedSql = fs.readFileSync('supabase/migrations/20261203142933_grouped_question_dispatch.sql', 'utf8')
+  const groupsSql = fs.readFileSync('supabase/migrations/20261204013830_classroom_group_self_selection.sql', 'utf8')
   const writtenSql = fs.readFileSync('supabase/migrations/20261202015559_written_question_grading.sql', 'utf8')
   const schema = fs.readFileSync('supabase/schema.sql', 'utf8').replaceAll('\r','')
-  for (const migration of [sql.replace("and (type<>'board' or source.type='board');", "and type<>'board';"), boardsSql, writtenSql, groupedSql]) assert.ok(schema.includes(migration.replaceAll('\r','').trim()))
+  for (const migration of [sql.replace("and (type<>'board' or source.type='board');", "and type<>'board';"), boardsSql, writtenSql, groupedSql, groupsSql]) assert.ok(schema.includes(migration.replaceAll('\r','').trim()))
   if (process.env.INTERACT_PGLITE) {
     const { PGlite } = require(process.env.INTERACT_PGLITE)
     const db = new PGlite()
@@ -242,6 +243,36 @@ async function main() {
     assert.equal(await submitWritten(groupedWritten, b, 1, 'Unassigned answer'), null)
     assert.equal((await submitWritten(groupedWritten, a, 1, 'Assigned answer')).created,true)
     console.log('PASS: group assignment membership, offline denominator, preserved repeat scope, and grouped board posting and reading rules')
+    await db.exec(groupsSql)
+    await db.exec(groupsSql)
+    async function change(operation, input = {}, actor = null) {
+      return (await db.query('select change_classroom_groups($1,$2,$3,$4) state',
+        [session, actor, operation, JSON.stringify(input)])).rows[0].state
+    }
+    const generated = await change('generate', { groups: [{ name: '章魚隊', icon: '🐙' }, { name: '企鵝隊', icon: '🐧' }] })
+    assert.equal(generated.groups.length, 2)
+    const [octopus, penguin] = generated.groups
+    const opened = await change('open', { allowCustom: true })
+    const round = opened.round
+    await change('choose', { round, name: ' Ｔｅａｍ  A ' }, a)
+    const joined = await change('choose', { round, name: 'team a' }, b)
+    assert.equal(joined.members[a], joined.members[b], 'Equivalent custom names form one group')
+    assert.equal(joined.groups.length, 3)
+    const picked = await change('choose', { round, id: octopus.id }, late)
+    assert.equal(picked.members[late], octopus.id)
+    const moved = await change('assign', { id: penguin.id, participantId: a })
+    assert.equal(moved.members[a], penguin.id)
+    assert.equal((await change('choose', { round, id: octopus.id }, a)).members[a], penguin.id, 'A retry cannot undo the teacher move')
+    const renamed = await change('rename', { id: penguin.id, name: '新組名' })
+    assert.equal(renamed.members[a], penguin.id)
+    assert.equal(renamed.groups.find(group => group.id === penguin.id).icon, '🐧')
+    await assert.rejects(change('remove'), /找不到/)
+    await change('close')
+    await assert.rejects(change('choose', { round, id: octopus.id }, b), /已結束/)
+    await db.exec('set role anon')
+    await assert.rejects(change('open'), /permission denied/)
+    await db.exec('reset role')
+    assert.ok((await db.query('select classroom_group_revision from sessions where id=$1', [session])).rows[0].classroom_group_revision > 0)
     await db.close()
     console.log('PASS: two boards accept posts and replies after a new poll, individual stop and course end prevent writes, existing discussions remain readable')
     console.log('PASS: real Postgres fresh attempts for all response types, quiz/key cloning, preserved answers, duplicate protection, session isolation and audience/offline counts')

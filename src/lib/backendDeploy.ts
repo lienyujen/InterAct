@@ -170,7 +170,9 @@ export async function verifyBackend(ref: string, token: string) {
               ('sessions','caption_position'),
               ('sessions','board_question_id'),
               ('questions','board_formats'),
-              ('questions','target_participant_ids')
+              ('questions','target_participant_ids'),
+              ('sessions','classroom_groups'),
+              ('sessions','classroom_group_revision')
             )) as columns,
        -- The insert policy on board_posts calls these. If the policy was
        -- created but the functions were not, every card a student tries to
@@ -202,8 +204,8 @@ export async function verifyBackend(ref: string, token: string) {
   if (Number(first.routines) < 2) {
     throw new Error(`討論板的資料庫函式未建立（找到 ${first.routines ?? 0}/2），學生會無法貼文。請重新執行部署。`)
   }
-  if (Number(first.columns) < 8) {
-    throw new Error(`資料表缺少必要欄位（找到 ${first.columns ?? 0}/8）。這通常表示專案是用舊版建立的 —— 再按一次自動部署即可補齊。`)
+  if (Number(first.columns) < 10) {
+    throw new Error(`資料表缺少必要欄位（找到 ${first.columns ?? 0}/10）。這通常表示專案是用舊版建立的 —— 再按一次自動部署即可補齊。`)
   }
   if (Number(first.buckets) < 3) {
     throw new Error(`Storage bucket 未建立完整（找到 ${first.buckets ?? 0}/3）。請到 Supabase 後台 → Storage 手動建立 interact-screenshots（公開）、interact-files（公開）與 interact-recordings（非公開）。`)

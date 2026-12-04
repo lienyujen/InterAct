@@ -1,4 +1,15 @@
+export type ClassroomGroup = { id: string; name: string; icon: string }
+export type ClassroomGroupState = {
+  groups: ClassroomGroup[]
+  members: Record<string, string>
+  chosen: Record<string, true>
+  round: string | null
+  allowCustom: boolean
+}
+
 export type Session = {
+  classroom_groups?: ClassroomGroupState | null
+  classroom_group_revision?: number
   classroom_sync_version?: number
   id: string
   title: string

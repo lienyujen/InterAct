@@ -122,6 +122,17 @@ Deno.serve(async (req) => {
     const participantId = typeof input.participantId === 'string' ? input.participantId : ''
     const participantToken = typeof input.participantToken === 'string' ? input.participantToken : ''
 
+    if (action === 'choose_classroom_group') {
+      const participant = await verifyParticipant(supabase, sessionId, participantId, participantToken)
+      if (!participant) return jsonResponse({ message: '學員權限失效，請重新加入。' }, 403)
+      const { data, error } = await supabase.rpc('change_classroom_groups', {
+        target_session: sessionId, actor: participant.id, operation: 'choose',
+        input: { id: input.groupId, round: input.round, name: input.name },
+      })
+      if (error) return jsonResponse({ message: error.code === 'P0001' ? error.message : '無法選組。' }, 409)
+      return jsonResponse({ groups: data })
+    }
+
     // Keeps last_seen_at meaningful — it was written once at join and never
     // again, so it always equalled joined_at — and accumulates the time the
     // page spent hidden, which tells the presenter who drifted away.

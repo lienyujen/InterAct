@@ -163,7 +163,7 @@ export function PresenterPage() {
   const { onlineParticipantIds } = useSessionPresence(sessionId, { role: 'presenter' })
   // Worked out here rather than in the roster window, which is only open when
   // the teacher opens it, and sent to each student as their own line.
-  useStandingsBroadcast(sessionId, `${participants.length}:${onlineParticipantIds.join("|")}`)
+  useStandingsBroadcast(sessionId, `${participants.length}:${onlineParticipantIds.join("|")}`, session?.classroom_groups)
   const raisedCount = useMemo(
     () => participants.filter((participant) => participant.hand_raised_at && !participant.removed_at).length,
     [participants],
@@ -2329,7 +2329,7 @@ export function PresenterPage() {
         </div>
       )}
       <QuestionEditor
-        groupRoster={{ sessionId, participants }}
+        groupRoster={{ sessionId, participants, manual: session.classroom_groups }}
         error={analysisError}
         open={editorOpen}
         previewUrl={capturePreviewUrl}
@@ -2356,7 +2356,7 @@ export function PresenterPage() {
       />
       {fileTransferOpen && (
         <FileTransferModal
-          groupRoster={{ sessionId, participants }}
+          groupRoster={{ sessionId, participants, manual: session.classroom_groups }}
           busy={busy}
           collectQuestion={collectQuestion}
           fileBusyId={fileBusyId}
