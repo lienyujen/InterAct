@@ -53,7 +53,7 @@ const PORTABLE_CONFIG_DIRECTORY = portableConfig.configDirectory({
 // The taskbar's relaunch icon is a separate Shell property from BrowserWindow's
 // icon. Use the shipped ICO, not an EXE path cached from an older portable build.
 const APP_RELAUNCH_ICON_PATH = APP_WINDOW_ICON_PATH
-const CONTROL_COLLAPSED = { width: 194, height: 242 }
+const CONTROL_COLLAPSED = { width: 280, height: 330 }
 const CONTROL_EXPANDED = { width: 420, height: 760 }
 const CONTROL_WITH_SETTINGS = { width: 1100, height: 760 }
 const WINDOW_MARGIN = 12
