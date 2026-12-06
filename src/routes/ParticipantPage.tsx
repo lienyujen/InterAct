@@ -1136,9 +1136,11 @@ export function ParticipantPage() {
         </section>
       )) : <ParticipantQuestionView
         answer={answer}
+        hotspotCredentials={participantId && participantToken ? { sessionId, participantId, participantToken } : undefined}
+        sessionActive={session?.status === 'active'}
         audioBusy={audioBusy}
         audioResponse={audioResponse}
-        imageUrl={screenshot?.public_url || null}
+        imageUrl={screenshot?.id === question?.screenshot_id ? screenshot?.public_url || null : null}
         question={question}
         locale={locale}
         onSubmit={submitAnswer}

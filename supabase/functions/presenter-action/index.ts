@@ -1,3 +1,4 @@
+import { hotspotAreas, hotspotHits, type HotspotArea } from '../_shared/hotspot-scoring.ts'
 import { callAiJson, corsHeaders, jsonResponse, errorDetail, geminiThinkingConfig, requestGemini } from '../_shared/ai.ts'
 import { generateCustomQuiz } from '../_shared/custom-quiz.ts'
 import { generateImageRegions, generateMatchingPairs, generateOrderingItems, generateRatingPrompt } from '../_shared/question-items.ts'
@@ -1032,7 +1033,7 @@ Deno.serve(async (req) => {
       const answerSeconds = timedTypes.has(type) ? timingSeconds(input.answerSeconds, 600) : null
       // How many points one student may drop. Only a hotspot reads it, so every
       // other type stores null rather than a number nothing will ever honour.
-      const maxPins = type === 'hotspot' ? Math.min(10, Math.max(1, Number(input.maxPins) || 1)) : null
+      const maxPins = type === 'hotspot' ? Math.min(10, Math.max(1, Math.trunc(Number(input.maxPins)) || 1)) : null
       // Matching keeps its selectable side apart from its prompts: both are
       // visible, only the pairing between them is secret.
       const choices = type === 'matching' ? normalizedOptions(input.choices) : []
@@ -1207,6 +1208,7 @@ Deno.serve(async (req) => {
           prepare_seconds: prepareSeconds,
           answer_seconds: answerSeconds,
           max_pins: maxPins,
+          ...(type === 'hotspot' && input.liveHotspot === true ? { hotspot_live: true } : {}),
           choices,
           sentence_mode: sentenceMode,
           share_screenshot: shareScreenshot,
@@ -1291,9 +1293,13 @@ Deno.serve(async (req) => {
       if (currentError) throw currentError
       if (!current || current.status !== 'active') return jsonResponse({ message: '課堂已結束。' }, 409)
       const { data: target, error: targetError } = await supabase
-        .from('questions').select('id, type').eq('id', questionId).eq('session_id', sessionId).maybeSingle()
+        .from('questions').select('id, type, status, hotspot_live').eq('id', questionId).eq('session_id', sessionId).maybeSingle()
       if (targetError) throw targetError
       if (!target) return jsonResponse({ message: '找不到題目。' }, 404)
+
+      if (target.hotspot_live && target.status === 'stopped') {
+        return jsonResponse({ message: '此題已鎖定，請使用「再做一次」。' }, 409)
+      }
 
       const recalledAt = new Date().toISOString()
       const { error: stopError } = await supabase.from('questions')
@@ -1352,6 +1358,7 @@ Deno.serve(async (req) => {
         .eq('id', questionId)
         .eq('session_id', sessionId)
         .eq('status', 'stopped')
+        .eq('hotspot_live', false)
         .select('*')
         .maybeSingle()
       if (error) throw error
@@ -1399,9 +1406,10 @@ Deno.serve(async (req) => {
         return jsonResponse({ message: '這題已經不是目前的題目，請重新派送。' }, 409)
       }
       const { data: existing, error: existingError } = await supabase
-        .from('questions').select('answer_round').eq('id', questionId).eq('session_id', sessionId).maybeSingle()
+        .from('questions').select('answer_round, hotspot_live').eq('id', questionId).eq('session_id', sessionId).maybeSingle()
       if (existingError) throw existingError
       if (!existing) return jsonResponse({ message: '找不到題目。' }, 404)
+      if (existing.hotspot_live) return jsonResponse({ message: '請使用「再做一次」開啟新的圖上點選。' }, 409)
       const { data, error } = await supabase
         .from('questions')
         .update({
@@ -1470,25 +1478,83 @@ Deno.serve(async (req) => {
     // Everything the enlarged 圖上點選 window draws. It runs in its own
     // BrowserWindow with no presenter page under it, so it fetches its own copy
     // rather than being handed one.
-    if (action === 'get_hotspot_result') {
+    if (['get_hotspot_result', 'preview_hotspot_score', 'confirm_hotspot_score'].includes(action)) {
       const questionId = input.questionId
       if (!validUuid(questionId)) return jsonResponse({ message: '題目資料格式不正確。' }, 400)
       const { data: question, error: questionError } = await supabase
         .from('questions')
-        .select('id, type, title, prompt_text, max_pins, answer_round, screenshot_id')
+        .select('id, type, title, prompt_text, max_pins, answer_round, screenshot_id, status, hotspot_live, sessions!questions_session_id_fkey!inner(anonymous_enabled)')
         .eq('id', questionId).eq('session_id', sessionId).maybeSingle()
       if (questionError) throw questionError
       if (!question || question.type !== 'hotspot') return jsonResponse({ message: '這一題不是圖上點選。' }, 404)
+      if (action !== 'get_hotspot_result' && !question.hotspot_live) return jsonResponse({ message: '這一題使用手動送出。' }, 409)
+      if (action !== 'get_hotspot_result' && question.status !== 'stopped') {
+        return jsonResponse({ message: '請先鎖定圖釘，再進行計分。' }, 409)
+      }
 
-      const [{ data: answers, error: answerError }, { data: shot }] = await Promise.all([
-        supabase.from('answers').select('participant_id, participant_name, answer_values, round')
-          .eq('question_id', questionId).eq('session_id', sessionId).order('submitted_at'),
-        question.screenshot_id
-          ? supabase.from('screenshots').select('public_url').eq('id', question.screenshot_id).maybeSingle()
-          : Promise.resolve({ data: null }),
-      ])
-      if (answerError) throw answerError
-      return jsonResponse({ question, answers: answers || [], imageUrl: shot?.public_url || null })
+      // Read the scorecard first so a visible confirmation always has its
+      // committed answer grades in the snapshot that follows.
+      const { data: scorecard, error: scoreError } = action === 'get_hotspot_result' && question.hotspot_live && question.status === 'stopped'
+        ? await supabase.from('hotspot_scorecards').select('areas').eq('question_id', questionId).maybeSingle()
+        : { data: null, error: null }
+      if (scoreError) throw scoreError
+
+      type ResponsePins = { participant_id: string; participant_name: string; answer_values: string[] | null; round: number; hotspot_score?: number | null }
+      const showingDrafts = question.hotspot_live && question.status === 'active'
+      const answers: ResponsePins[] = []
+      for (let offset = 0;; offset += 500) {
+        if (showingDrafts) {
+          const { data, error } = await supabase.from('hotspot_pins')
+            .select('participant_id, positions, participants!inner(name)')
+            .eq('question_id', questionId).is('participants.removed_at', null)
+            .order('participant_id').range(offset, offset + 499)
+          if (error) throw error
+          for (const draft of data) {
+            const person = draft.participants as unknown as { name: string }
+            if (draft.positions.length) answers.push({
+              participant_id: draft.participant_id, participant_name: person.name, answer_values: draft.positions, round: question.answer_round,
+            })
+          }
+          if (data.length < 500) break
+        } else {
+          const { data, error } = await supabase.from('answers').select('participant_id, participant_name, answer_values, round, hotspot_score')
+            .eq('question_id', questionId).eq('session_id', sessionId).eq('round', question.answer_round)
+            .order('participant_id').range(offset, offset + 499)
+          if (error) throw error
+          answers.push(...data)
+          if (data.length < 500) break
+        }
+      }
+
+      const scoresFor = (areas: HotspotArea[]) => answers.map(answer => ({
+        participant_id: answer.participant_id,
+        hits: hotspotHits(answer.answer_values || [], areas),
+      }))
+
+      if (action === 'preview_hotspot_score' || action === 'confirm_hotspot_score') {
+        const areas = hotspotAreas(input.areas, question.max_pins || 1)
+        if (!areas) return jsonResponse({ message: '正解區域格式不正確。' }, 400)
+        const scores = scoresFor(areas)
+        if (action === 'preview_hotspot_score') return jsonResponse({ scores })
+        const { data: confirmed, error } = await supabase.rpc('confirm_hotspot_score', {
+          target_session: sessionId, target_question: questionId, areas, scores,
+        })
+        if (error) throw error
+        return jsonResponse({ confirmed })
+      }
+
+      const { data: shot, error: shotError } = question.screenshot_id
+        ? await supabase.from('screenshots').select('public_url').eq('id', question.screenshot_id).maybeSingle()
+        : { data: null, error: null }
+      if (shotError) throw shotError
+      return jsonResponse({
+        question, answers, anonymousEnabled: (question.sessions as unknown as { anonymous_enabled: boolean }).anonymous_enabled,
+        imageUrl: shot?.public_url || null,
+        scorecard: scorecard ? {
+          areas: scorecard.areas,
+          scores: answers.map(answer => ({ participant_id: answer.participant_id, hits: (answer.hotspot_score ?? 0) / 2 })),
+        } : null,
+      })
     }
 
     // Everything a 討論板 needs on the presenter's side. Read on the service

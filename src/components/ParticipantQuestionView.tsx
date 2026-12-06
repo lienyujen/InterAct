@@ -7,6 +7,7 @@ import { ParticipantWrittenGrade } from './ParticipantWrittenGrade'
 import { participantText } from '../lib/participantI18n'
 import { answerDeadline, formatSeconds, useSecondsLeft } from '../lib/questionTiming'
 import { HotspotImage } from './HotspotImage'
+import { ParticipantLiveHotspot } from './ParticipantLiveHotspot'
 import { MatchingAnswer, OrderingAnswer } from './OrderingAnswer'
 import { parsePins, serialisePins } from '../lib/hotspot'
 import type { ParticipantLocale } from '../lib/participantI18n'
@@ -26,9 +27,11 @@ type Props = {
   imageUrl?: string | null
   onSubmitAudio: (file: File, durationMs: number) => Promise<void>
   locale?: ParticipantLocale
+  hotspotCredentials?: { sessionId: string; participantId: string; participantToken: string }
+  sessionActive?: boolean
 }
 
-export function ParticipantQuestionView({ question, answer, audioBusy, audioResponse, imageUrl, orderedBusy, onSubmit, onSubmitOrdered, onSubmitAudio, locale = 'zh-TW' }: Props) {
+export function ParticipantQuestionView({ question, answer, audioBusy, audioResponse, imageUrl, orderedBusy, onSubmit, onSubmitOrdered, onSubmitAudio, locale = 'zh-TW', hotspotCredentials, sessionActive }: Props) {
   const [textAnswer, setTextAnswer] = useState('')
   const [writtenSubmitting, setWrittenSubmitting] = useState(false)
   const [selectedOptions, setSelectedOptions] = useState<string[]>([])
@@ -102,7 +105,7 @@ export function ParticipantQuestionView({ question, answer, audioBusy, audioResp
       {question.written_grading && answer?.question_id === question.id && answer.round === question.answer_round && (
         <ParticipantWrittenGrade answer={answer} key={answer.id} locale={locale} />
       )}
-      {answer && question.type === 'hotspot' && (
+      {answer && question.type === 'hotspot' && !question.hotspot_live && (
         <p className="success">{participantText(locale, 'answerSent')}</p>
       )}
       {question.type === 'ordering' && !answer && acceptingAnswers && (
@@ -130,7 +133,19 @@ export function ParticipantQuestionView({ question, answer, audioBusy, audioResp
             : participantText(locale, 'answerSent')}
         </p>
       )}
-      {question.type === 'hotspot' && imageUrl && (
+      {question.type === 'hotspot' && question.hotspot_live && imageUrl && hotspotCredentials && (
+        <ParticipantLiveHotspot
+          {...hotspotCredentials}
+          key={question.id}
+          active={acceptingAnswers && Boolean(sessionActive)}
+          imageUrl={imageUrl}
+          limit={question.max_pins || 1}
+          locale={locale}
+          questionId={question.id}
+          archivedPins={answer?.answer_values}
+        />
+      )}
+      {question.type === 'hotspot' && !question.hotspot_live && imageUrl && (
         <div className="participant-hotspot">
           <HotspotImage
             alt={participantText(locale, 'imageAlt')}

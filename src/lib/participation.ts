@@ -93,12 +93,14 @@ export function participationRows(input: Input): ParticipationRow[] {
     boardPosts: input.boardPosts?.map(post => ({ ...post, question_id: repeats.root(post.question_id) })),
   }
   const asked = answerableQuestions(input.questions)
+  const liveHotspots = new Set(input.questions.filter(question => question.hotspot_live).map(question => question.id))
 
   // Being among the first to answer is the part of "keen" that a raw count
   // misses, so the earliest few on each question are noted.
   const quickByParticipant = new Map<string, number>()
   const byQuestion = new Map<string, Answer[]>()
   for (const answer of input.answers) {
+    if (liveHotspots.has(answer.question_id)) continue
     if (!byQuestion.has(answer.question_id)) byQuestion.set(answer.question_id, [])
     byQuestion.get(answer.question_id)?.push(answer)
   }
@@ -204,7 +206,10 @@ export function participationRows(input: Input): ParticipationRow[] {
     const uploadScore = upload ? Math.round(upload.total / upload.count) : null
 
     let score = 0
-    score += answeredQuestionIds.size * 10
+    score += [...answeredQuestionIds].filter(id => !liveHotspots.has(id)).length * 10
+    score += own.reduce((total, answer) => (
+      total + (liveHotspots.has(answer.question_id) ? answer.hotspot_score ?? 0 : 0)
+    ), 0)
     score += correctCount * 5
     score += quickCount * 5
     score += buzzerWins * 5

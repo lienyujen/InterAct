@@ -1098,6 +1098,7 @@ export function PresenterPage() {
           prepareSeconds: timing.prepareSeconds,
           answerSeconds: timing.answerSeconds,
           maxPins,
+          liveHotspot: type === 'hotspot',
           sentenceMode,
           shareScreenshot,
           boardFormats: request.boardFormats,

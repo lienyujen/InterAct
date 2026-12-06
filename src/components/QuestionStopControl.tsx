@@ -28,12 +28,13 @@ export function QuestionStopControl({ question, isCurrentQuestion, busy, canRepe
   const [error, setError] = useState('')
 
   const stoppable = isCurrentQuestion && question.status === 'active'
-  const resumable = isCurrentQuestion && question.status === 'stopped'
+  const lockedHotspot = question.hotspot_live && question.status === 'stopped'
+  const resumable = isCurrentQuestion && question.status === 'stopped' && !lockedHotspot
   // An older question used to be a record with no controls at all, which left
   // a class that never got to answer it with no way back — and a question left
   // 'active' behind a newer one stuck in a state nothing could reach.
-  const recallable = !isCurrentQuestion
-  if (!stoppable && !resumable && !recallable) return null
+  const recallable = !isCurrentQuestion && !lockedHotspot
+  if (!stoppable && !resumable && !recallable && !(lockedHotspot && canRepeat)) return null
 
   async function run(action: () => Promise<void>) {
     setToggling(true)
@@ -54,6 +55,13 @@ export function QuestionStopControl({ question, isCurrentQuestion, busy, canRepe
     onClick={() => { if (window.confirm('全班重新作答，舊紀錄會保留。確定再做一次？')) void run(onNextRound) }}>
     <RotateCcw size={17} />
   </button>
+
+  if (lockedHotspot) return (
+    <span className="question-stop-control">
+      {repeatButton}
+      {error && <span className="error question-stop-error">{error}</span>}
+    </span>
+  )
 
   // Icons only. These sit in the panel heading beside the question title and
   // the status badge, and three labelled buttons there wrap onto their own
@@ -83,7 +91,7 @@ export function QuestionStopControl({ question, isCurrentQuestion, busy, canRepe
         aria-label={resumable ? '恢復作答' : '停止作答'}
         className={`question-stop-button${resumable ? ' is-resume' : ''}`}
         disabled={busy || toggling}
-        title={resumable ? '恢復作答 —— 讓學生可以再次作答' : '停止作答 —— 停止收答，之後仍可恢復'}
+        title={resumable ? '恢復作答 —— 讓學生可以再次作答' : question.hotspot_live ? '鎖定圖釘並停止作答' : '停止作答 —— 停止收答，之後仍可恢復'}
         type="button"
         onClick={() => void run(resumable ? onResume : onStop)}
       >

@@ -122,6 +122,31 @@ Deno.serve(async (req) => {
     const participantId = typeof input.participantId === 'string' ? input.participantId : ''
     const participantToken = typeof input.participantToken === 'string' ? input.participantToken : ''
 
+    if (action === 'get_hotspot_pins' || action === 'save_hotspot_pins') {
+      const participant = await verifyParticipant(supabase, sessionId, participantId, participantToken)
+      if (!participant) return jsonResponse({ message: '學員權限失效，請重新加入。' }, 403)
+      const { questionId } = input
+      if (!validUuid(questionId)) return jsonResponse({ message: '題目資料格式不正確。' }, 400)
+
+      if (action === 'get_hotspot_pins') {
+        const { data, error } = await supabase.from('hotspot_pins').select('positions, questions!inner(session_id)')
+          .eq('question_id', questionId).eq('participant_id', participant.id).eq('questions.session_id', sessionId).maybeSingle()
+        if (error) throw error
+        return jsonResponse({ pins: data?.positions || [] })
+      }
+
+      const pins = input.pins
+      if (!Array.isArray(pins) || pins.length > 10
+        || !pins.every(pin => typeof pin === 'string' && /^(0[.][0-9]{4}|1[.]0000),(0[.][0-9]{4}|1[.]0000)$/.test(pin))) {
+        return jsonResponse({ message: '圖釘座標格式不正確。' }, 400)
+      }
+      const { data: accepted, error } = await supabase.rpc('save_hotspot_pins', {
+        target_session: sessionId, target_question: questionId, actor: participant.id, pins,
+      })
+      if (error) throw error
+      return jsonResponse({ accepted })
+    }
+
     if (action === 'choose_classroom_group') {
       const participant = await verifyParticipant(supabase, sessionId, participantId, participantToken)
       if (!participant) return jsonResponse({ message: '學員權限失效，請重新加入。' }, 403)

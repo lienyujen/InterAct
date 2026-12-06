@@ -13,6 +13,7 @@ import { isImageFileName } from '../lib/fileKinds'
 import { boardAction, loadBoard } from '../lib/boardData'
 import type { BoardSnapshot } from '../lib/boardData'
 import { HotspotImage } from './HotspotImage'
+import { HotspotReview } from './HotspotReview'
 import { parsePins, pinColor, pinLabel } from '../lib/hotspot'
 import { QuestionStopControl } from './QuestionStopControl'
 import { TimingRow } from './TimingRow'
@@ -841,7 +842,9 @@ function HotspotResults(props: Props & { question: Question }) {
       </div>
       {question.prompt_text && <p className="detected-question">{question.prompt_text}</p>}
       <p className="muted">
-        已作答 {current.length} 人 · 共 {pins.length} 個標記
+        {question.hotspot_live && question.status === 'active'
+          ? '開啟放大檢視，查看學生的即時落點。'
+          : `已作答 ${current.length} 人 · 共 ${pins.length} 個標記`}
         {question.max_pins && question.max_pins > 1 ? `（每人最多 ${question.max_pins} 個）` : ''}
         {question.answer_round > 1 ? ` · 第 ${question.answer_round} 輪` : ''}
       </p>
@@ -855,13 +858,13 @@ function HotspotResults(props: Props & { question: Question }) {
       {expanded && screenshotUrl && createPortal(
         <div className="custom-quiz-review-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setExpanded(false) }}>
           <section aria-label="圖上點選放大檢視" aria-modal="true" className="hotspot-review-modal" role="dialog">
-            <header>
-              <h2>{question.prompt_text || question.title}</h2>
-              <button aria-label="關閉放大視窗" className="icon-button" title="關閉" type="button" onClick={() => setExpanded(false)}><X size={22} /></button>
-            </header>
-            <div className="hotspot-review-stage">
-              <HotspotImage alt="學生點選結果" imageUrl={screenshotUrl} pins={pins} />
-            </div>
+            <HotspotReview
+              key={question.id}
+              anonymousEnabled={anonymousEnabled}
+              onClose={() => setExpanded(false)}
+              questionId={question.id}
+              sessionId={question.session_id}
+            />
           </section>
         </div>,
         document.body,

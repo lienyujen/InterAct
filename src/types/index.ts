@@ -237,6 +237,7 @@ export type Question = {
   answer_seconds: number | null
   // How many points one student may drop on a hotspot image; null elsewhere.
   max_pins: number | null
+  hotspot_live?: boolean
   // Matching only: the right-hand column the class picks from, shuffled.
   // Ordering keeps its items in options, so it needs nothing here.
   choices: string[]
@@ -275,6 +276,7 @@ export type Answer = {
   answer_values: string[] | null
   answer_text: string | null
   is_correct: boolean | null
+  hotspot_score?: number | null
   round: number
   submitted_at: string
 }

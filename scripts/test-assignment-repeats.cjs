@@ -4,7 +4,11 @@ const vm = require('node:vm')
 const ts = require('typescript')
 const { createHash, randomUUID: uuid } = require('node:crypto')
 const compile = source => ts.transpile(source, { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX })
-function load(file) { const exports = {}; vm.runInNewContext(compile(fs.readFileSync(file, 'utf8')), { exports }); return exports }
+function load(file, loadDependency) {
+  const exports = {}
+  vm.runInNewContext(compile(fs.readFileSync(file, 'utf8')), { exports, require: loadDependency })
+  return exports
+}
 async function main() {
   const { pendingAssignment } = load('src/lib/assignmentProgress.ts')
   const progress = { questionId: 'q', type: 'poll', status: 'active', expectedIds: ['a', 'b', 'b'], submittedIds: ['a', 'removed'], round: 1 }
@@ -17,6 +21,25 @@ async function main() {
   assert.equal(rows.length, 2); assert.equal(rows.find(r => r.participant_id === 'a').submitted_at, '2')
   assert.ok(rows.every(r => r.question_id === 'q1'))
   assert.equal(scoring.latest([{ question_id: 'q2', participant_id: 'a', submitted_at: '2' }, { question_id: 'q2', participant_id: 'a', submitted_at: '3' }]).length, 2, 'Multi-page uploads stay together')
+  const { participationRows } = load('src/lib/participation.ts', () => ({ repeatScoring }))
+  const hotspots = [
+    { id: 'q1', type: 'hotspot', hotspot_live: true, created_at: '1' },
+    { id: 'q2', type: 'hotspot', hotspot_live: true, repeat_root_id: 'q1', repeat_number: 2, created_at: '2' },
+  ]
+  const input = {
+    participants: [{ id: 'a', joined_at: '2026-12-06T10:00:00Z', last_seen_at: '2026-12-06T10:01:00Z' }],
+    endedAt: '2026-12-06T10:01:00Z',
+    questions: hotspots,
+    messages: [],
+    quizAttempts: [],
+  }
+  const firstPins = { question_id: 'q1', participant_id: 'a', is_correct: null, submitted_at: '1', hotspot_score: 4 }
+  const nextPins = { ...firstPins, question_id: 'q2', submitted_at: '2', hotspot_score: 2 }
+  assert.equal(participationRows({ ...input, answers: [{ ...firstPins, hotspot_score: null }] })[0].score, 0)
+  assert.equal(participationRows({ ...input, answers: [firstPins] })[0].score, 4)
+  const [total] = participationRows({ ...input, answers: [firstPins, nextPins] })
+  assert.equal(total.score, 2, 'The latest round contributes its question score directly to the total')
+  assert.equal(total.answerCount, 1)
   const { renderToStaticMarkup } = require('react-dom/server')
   function component(file, name) {
     const exports = {}; vm.runInNewContext(compile(fs.readFileSync(file, 'utf8')), { exports, require: name => name === '../lib/edition' ? { isPlusEdition: true } : require(name), window: {} }); return exports[name]

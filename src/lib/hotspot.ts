@@ -1,3 +1,6 @@
+export type HotspotPoint = { x: number; y: number }
+export type HotspotArea = { left: number; top: number; right: number; bottom: number }
+
 // The pin carries who put it there, so a presenter can see that the three
 // students in the corner are the three who have not understood. Anonymous mode
 // replaces it with a number, or the setting would not mean anything.

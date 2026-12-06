@@ -5604,7 +5604,7 @@ h2 {
   border-radius: 22px;
   box-shadow: 0 28px 90px rgb(24 34 58 / 35%);
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
   height: 88vh;
   overflow: hidden;
   width: 88vw;
@@ -5614,7 +5614,7 @@ h2 {
   align-items: center;
   border-bottom: 1px solid var(--border);
   display: flex;
-  gap: 18px;
+  gap: 12px;
   justify-content: space-between;
   padding: 16px 20px;
 }
@@ -5650,19 +5650,18 @@ h2 {
   width: auto;
 }
 
-/* No object-fit: with both axes capped and neither dimension forced, the aspect
-   ratio is already preserved and object-fit would never engage. Leaving it in
-   read as if it were what did the fitting.
-   The height cap is the modal minus its header and padding rather than a round
-   number of vh: 78vh was a few pixels taller than the space it had to fit in, so
-   a tall screenshot was clipped along the bottom by the frame's overflow. */
+/* Size the image against the actual stage after the toolbar and score list
+   have taken their space. The image keeps its aspect ratio on both axes. */
+.hotspot-review-stage {
+  container-type: size;
+}
+
 .hotspot-review-stage .hotspot-image {
-  max-height: calc(88vh - 116px);
+  max-height: 100cqh;
   max-width: 100%;
   width: auto;
 }
 
-/* The standalone desktop window: same stage, but it is the whole window. */
 .hotspot-review-window {
   background: var(--surface);
   display: grid;
@@ -5675,13 +5674,13 @@ h2 {
   align-items: center;
   border-bottom: 1px solid var(--border);
   display: flex;
-  gap: 18px;
+  gap: 12px;
   justify-content: space-between;
   padding: 14px 20px;
   -webkit-app-region: drag;
 }
 
-.hotspot-review-window > header h1 {
+.hotspot-review-window > header h2 {
   font-size: 1.1rem;
   margin: 0;
 }
@@ -5691,16 +5690,102 @@ h2 {
   -webkit-app-region: no-drag;
 }
 
-.hotspot-review-window > .muted,
-.hotspot-review-window > .error {
-  margin: 10px 20px 0;
+.hotspot-review-tools {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 20px;
 }
 
-/* The standalone window is the full viewport and carries a second line above the
-   picture, so it subtracts more than the modal does. */
-.hotspot-review-window .hotspot-review-stage .hotspot-image {
-  max-height: calc(100vh - 160px);
+.hotspot-review-tools p {
+  margin: 0;
 }
+
+.hotspot-review-body {
+  display: flex;
+  min-height: 0;
+}
+
+.hotspot-review-body .hotspot-review-stage {
+  flex: 1;
+  min-width: 0;
+}
+
+.hotspot-review-scores {
+  min-width: 0;
+  border-inline-start: 1px solid var(--border);
+  overflow: auto;
+  padding: 12px;
+  width: min(260px, 36%);
+}
+
+.hotspot-review-scores ol,
+.hotspot-review-scores ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.hotspot-review-scores li {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.hotspot-review-scores button {
+  min-height: 32px;
+  padding: 4px 8px;
+}
+
+.hotspot-review-scores button[aria-pressed="true"] {
+  outline: 2px solid var(--primary);
+}
+
+.hotspot-area-number {
+  background: #bc7100;
+  border-radius: 0 0 4px;
+  color: #fff;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  padding: 0 5px;
+  pointer-events: none;
+  position: absolute;
+}
+
+.hotspot-frame.is-answerable .hotspot-pin.is-movable {
+  cursor: grab;
+  touch-action: none;
+}
+
+.hotspot-frame:has(.hotspot-areas.is-drawing) .hotspot-pin {
+  pointer-events: none;
+}
+
+.hotspot-areas {
+  inset: 0;
+  height: 100%;
+  pointer-events: none;
+  position: absolute;
+  width: 100%;
+}
+
+.hotspot-areas.is-drawing {
+  cursor: crosshair;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.hotspot-areas rect {
+  fill: rgb(255 205 74 / 24%);
+  stroke: #bc7100;
+  stroke-width: 2px;
+}
+
+
 /* 排序題 in its own window. The panel caps the tiles hard because it also has
    to hold the question, the rate, the key editor and every submission in a
    column a few hundred pixels wide; here the same tiles get the width to be
