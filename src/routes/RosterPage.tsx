@@ -11,14 +11,16 @@ import { buzzerWinsFrom, participationRows } from '../lib/participation'
 import { getRoster, getSessionRosterId, matchRoster } from '../lib/classRoster'
 import type { ClassRoster } from '../lib/classRoster'
 import type { ParticipationRow } from '../lib/participation'
-import type { Answer, BoardPost, FileResponse, Message, Participant, ParticipantPoint, Question, Session, SessionCustomQuizResults, SessionEvent } from '../types'
+import type { Answer, BoardPost, ClassroomGroup, FileResponse, Message, Participant, ParticipantPoint, Question, Session, SessionCustomQuizResults, SessionEvent } from '../types'
 
-type SortMode = 'engagement' | 'name' | 'joined'
+const sortModes = ['engagement', 'name', 'joined', 'group'] as const
+type SortMode = typeof sortModes[number]
 
 const sortLabels: Record<SortMode, string> = {
   engagement: '參與積極度',
   name: '姓名',
   joined: '加入順序',
+  group: '組別',
 }
 
 function minutes(ms: number) {
@@ -34,6 +36,7 @@ type RosterRow = {
   name: string
   studentNo: string
   unit: string
+  group: (ClassroomGroup & { order: number }) | undefined
   // Null for a name on the list that nobody has joined under.
   participation: ParticipationRow | null
   online: boolean
@@ -209,6 +212,8 @@ export function RosterPage() {
     return totals
   }, [points])
 
+  const groupState = session?.classroom_groups
+
   const rows = useMemo(() => {
     const computed = participationRows({
       // The class is running, so the absence clock runs to now.
@@ -223,6 +228,7 @@ export function RosterPage() {
       boardPosts,
     })
     const byParticipantId = new Map(computed.map((row) => [row.participant.id, row]))
+    const groupsById = new Map(groupState?.groups.map((group, order) => [group.id, { ...group, order }]))
     const online = (participantId: string | null) => Boolean(participantId) && onlineParticipantIds.includes(participantId as string)
 
     const toRow = (
@@ -237,6 +243,7 @@ export function RosterPage() {
       name,
       studentNo,
       unit,
+      group: participation ? groupsById.get(groupState?.members[participation.participant.id] ?? '') : undefined,
       participation,
       online: online(participation?.participant.id || null),
       onRoster,
@@ -270,7 +277,7 @@ export function RosterPage() {
   // boardPosts belongs here: the cards arrive from their own call, so a memo
   // that did not watch them left 未作答 wrong until something else happened to
   // change and force a recompute.
-  }, [answers, boardPosts, events, messages, onlineParticipantIds, participants, pointsByParticipant, questions, quiz, roster, uploadMarks])
+  }, [answers, boardPosts, events, groupState, messages, onlineParticipantIds, participants, pointsByParticipant, questions, quiz, roster, uploadMarks])
 
   const sortedRows = useMemo(() => {
     const scored = rows.some((row) => (row.participation?.score || 0) > 0)
@@ -287,6 +294,10 @@ export function RosterPage() {
       // and someone on the list who never turned up sinks furthest.
       if (a.online !== b.online) return a.online ? -1 : 1
       if (Boolean(a.participation) !== Boolean(b.participation)) return a.participation ? -1 : 1
+      if (sort === 'group') {
+        const groupOrder = (a.group?.order ?? Number.MAX_SAFE_INTEGER) - (b.group?.order ?? Number.MAX_SAFE_INTEGER)
+        return groupOrder || a.name.localeCompare(b.name, 'zh-Hant')
+      }
       if (sort === 'name') return a.name.localeCompare(b.name, 'zh-Hant')
       if (sort === 'joined') {
         const left = a.participation?.participant.joined_at || ''
@@ -359,7 +370,7 @@ export function RosterPage() {
   }
 
   function cycleSort() {
-    setSort((current) => (current === 'engagement' ? 'name' : current === 'name' ? 'joined' : 'engagement'))
+    setSort((current) => sortModes[(sortModes.indexOf(current) + 1) % sortModes.length])
   }
 
   return (
@@ -412,7 +423,7 @@ export function RosterPage() {
       </div>
 
       {groupsOpen && <ManualClassroomGroups key={sessionId} sessionId={sessionId} participants={participants} onlineIds={onlineParticipantIds}
-        state={session?.classroom_groups}
+        state={groupState}
         onUpdate={groups => setSession(current => current ? { ...current, classroom_groups: groups } : current)} />}
 
       {activeQuestion && (
@@ -456,6 +467,11 @@ export function RosterPage() {
                 )}
                 <span className="roster-name">
                   {row.name}
+                  {row.group && (
+                    <span role="img" aria-label={`組別：${row.group.name}`} title={row.group.name}>
+                      {row.group.icon}
+                    </span>
+                  )}
                   {/* A green tick means this line on the class list was claimed by
                       somebody who actually joined — the one thing a teacher is
                       scanning for when they take attendance. */}

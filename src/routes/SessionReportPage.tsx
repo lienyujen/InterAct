@@ -1,3 +1,4 @@
+import { PronunciationFeedback } from '../components/PronunciationFeedback'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, BookOpen, ChartNoAxesCombined, Clock, Download, ListChecks, LoaderCircle, MessageSquareText, RefreshCw, Users } from 'lucide-react'
 import { getReportCredentials } from '../lib/presenterAuth'
@@ -462,7 +463,15 @@ export function SessionReportPage() {
                       <td>{meta ? `${meta.number}．${meta.type}` : '—'}</td>
                       <td>{response.participant_name}</td>
                       <td>{response.detected_language || '—'}<br />{typeof response.score === 'number' ? `${response.score} 分` : '分析未完成'}</td>
-                      <td>{item?.summary || response.error_message || '—'}</td>
+                      <td>
+                        {item?.summary || response.error_message || '—'}
+                        {item?.pronunciation && (
+                          <details>
+                            <summary>查看發音分析</summary>
+                            <PronunciationFeedback analysis={item} />
+                          </details>
+                        )}
+                      </td>
                       <td>{item?.strengths.join('、') || '—'}</td>
                       <td>{item?.improvements.join('、') || '—'}</td>
                     </tr>

@@ -1,3 +1,4 @@
+import { PronunciationFeedback } from './PronunciationFeedback'
 import { ArrowDownUp, AudioLines, CheckCircle2, ChevronLeft, ChevronRight, Dice5, Download, Eye, EyeOff, FileUp, LoaderCircle, Maximize2, PencilLine, RotateCcw, Settings2, Shuffle, Sparkles, SquareX, X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -1076,6 +1077,7 @@ export function QuestionResult(props: Props) {
                         <div><strong>表達清晰度</strong><p>{result.clarity}</p></div>
                         <div><strong>完成度</strong><p>{result.completeness}</p></div>
                       </div>
+                      <PronunciationFeedback analysis={result} />
                       <div className="audio-feedback-section"><strong>做得好的地方</strong><ul>{result.strengths.map((item) => <li key={item}>{item}</li>)}</ul></div>
                       <div className="audio-feedback-section"><strong>改善建議</strong><ul>{result.improvements.map((item) => <li key={item}>{item}</li>)}</ul></div>
                       <details><summary>查看辨識內容</summary><p>{result.transcript || '未辨識到語音內容'}</p></details>

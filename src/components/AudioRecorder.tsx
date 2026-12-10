@@ -1,3 +1,4 @@
+import { PronunciationFeedback } from './PronunciationFeedback'
 import { CircleStop, Mic, RotateCcw, Send } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { recordingToWav } from '../lib/audio'
@@ -185,6 +186,7 @@ export function AudioRecorder({ busy, question, response, onSubmit, locale = 'zh
               <div><strong>{participantText(locale, 'clarity')}</strong><p>{analysis.clarity}</p></div>
               <div><strong>{participantText(locale, 'completeness')}</strong><p>{analysis.completeness}</p></div>
             </div>
+            <PronunciationFeedback analysis={originalAnalysis} locale={locale} />
             <div className="audio-feedback-section"><strong>{participantText(locale, 'doneWell')}</strong><ul>{analysis.strengths.map((item) => <li key={item}>{item}</li>)}</ul></div>
             <div className="audio-feedback-section"><strong>{participantText(locale, 'nextStep')}</strong><ul>{analysis.improvements.map((item) => <li key={item}>{item}</li>)}</ul></div>
             <details><summary>{participantText(locale, 'transcript')}</summary><p>{analysis.transcript || participantText(locale, 'noTranscript')}</p></details>

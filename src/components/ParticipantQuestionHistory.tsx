@@ -1,3 +1,4 @@
+import { PronunciationFeedback } from './PronunciationFeedback'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { CheckCircle2, ChevronDown, ChevronUp, Clock3, History, Mic2 } from 'lucide-react'
 import type { ParticipantLocale } from '../lib/participantI18n'
@@ -174,6 +175,7 @@ export function ParticipantQuestionHistory({
                         <p><Mic2 size={17} />{english ? 'Recording submitted' : '已送出錄音'}{audio.score !== null ? ` · ${audio.score} ${english ? 'points' : '分'}` : ''}</p>
                         {audio.signed_url && <audio controls preload="metadata" src={audio.signed_url} />}
                         {audio.analysis_json?.summary && <p>{locale === 'en' ? audio.analysis_json.translations?.en?.summary || audio.analysis_json.summary : audio.analysis_json.summary}</p>}
+                        <PronunciationFeedback analysis={audio.analysis_json} locale={locale} />
                         {audio.analysis_json?.strengths?.length ? (
                           <>
                             <h4>{english ? 'Done well' : '做得好'}</h4>

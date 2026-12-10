@@ -236,6 +236,10 @@ Deno.serve(async (req) => {
         completeness: item.analysis_json?.completeness ?? null,
         strengths: item.analysis_json?.strengths ?? [],
         improvements: item.analysis_json?.improvements ?? [],
+        ...(question.type === 'pronunciation' ? {
+          pronunciation: item.analysis_json?.pronunciation ?? null,
+          limitations: item.analysis_json?.limitations ?? [],
+        } : {}),
       }))
       : isFileUpload
       ? submissions.map((upload, index) => ({
@@ -312,7 +316,7 @@ Deno.serve(async (req) => {
 
     // Upload questions were marked file by file already, so this pass reads the
     // marks rather than the images and the class picture costs one text call.
-    const spokenInstruction = '你是 InterAct 的課堂形成性評量分析助理。這是一題口說作答（朗讀發音或口語表達）：每位學生各自錄音，並已由 AI 逐份評測，anonymous_answers 帶的是每份評測的分數、辨識語言、逐字稿與個別評語，不是原始音檔。請以繁體中文彙整全班的口說表現。若有題目截圖請據以判讀題目要求。suggested_correct_answer 一律填 null，口說沒有單一正解。response_analysis 要指出全班共通的優點、反覆出現的發音或表達問題，以及分數分布的意義；不可只把個別評語抄一遍，要看出跨學生的模式。teaching_recommendations 要針對聽到的問題給出可立即帶全班做的練習。尚未完成評測的份數要說明其對結論的影響，不可臆測其內容。'
+    const spokenInstruction = '你是 InterAct 的課堂形成性評量分析助理。這是一題口說作答（朗讀發音或口語表達）：每位學生各自錄音，並已由 AI 逐份評測，anonymous_answers 帶的是每份評測的分數、辨識語言、逐字稿與個別評語，不是原始音檔。請以繁體中文彙整全班的口說表現。若有題目截圖請據以判讀題目要求。suggested_correct_answer 一律填 null，口說沒有單一正解。response_analysis 要指出全班共通的優點、反覆出現的發音或表達問題，以及分數分布的意義；不可只把個別評語抄一遍，要看出跨學生的模式。teaching_recommendations 要針對聽到的問題給出可立即帶全班做的練習。尚未完成評測的份數要說明其對結論的影響，不可臆測其內容。若有 pronunciation，區分發音、流暢度、聲調或韻律與漏讀等內容問題。以可辨識的片段為例；缺少分項或無法判讀的項目不算零分。'
     const boardInstruction = '你是 InterAct 的課堂形成性評量分析助理。這是一面「討論板」：學生把自己的想法貼在同一面牆上，彼此看得見，也可以互相回覆。anonymous_answers 每一筆是一張卡片，card_type 是它的型式，is_reply 為 true 代表那是回覆同學而不是回應主題。請以繁體中文彙整整面牆。detected_question 以 presenter_question 為準；若為空且有截圖，依截圖判讀討論主題。suggested_correct_answer 一律填 null，討論沒有標準答案。response_analysis 要看出跨學生的模式：有哪幾種立場或角度、哪些想法重覆出現、哪些只有一個人提到卻值得全班看見、以及回覆裡有沒有真正的互相回應（而不是各說各話）。card_counts 裡的圖片、檔案、錄音與電繪只給了數量，你沒有看到它們的內容，若它們佔多數必須明說結論只根據文字與連結，不可臆測那些卡片畫了或說了什麼。teaching_recommendations 要針對牆上實際出現的分歧或缺口，給出可以立刻帶全班做的下一步。'
     const instruction = isBoard ? boardInstruction : isSpoken ? spokenInstruction : isFileUpload
       ? `你是 InterAct 的課堂形成性評量分析助理。${isDrawing

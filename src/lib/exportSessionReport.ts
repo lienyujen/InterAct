@@ -564,6 +564,11 @@ export async function exportSessionReport(data: SessionReportData, analysis: Ses
     { header: '優點', key: 'strengths', width: 45 },
     { header: '改善建議', key: 'improvements', width: 50 },
     { header: '分析限制', key: 'limitations', width: 40 },
+    { header: '對照朗讀原文', key: 'referenceText', width: 55 },
+    { header: '發音準確度（AI 估計）', key: 'pronunciationAccuracy', width: 25 },
+    { header: '流暢度（AI 估計）', key: 'pronunciationFluency', width: 22 },
+    { header: '聲調與韻律（AI 估計）', key: 'pronunciationProsody', width: 25 },
+    { header: '發音觀察與練習', key: 'pronunciationObservations', width: 60 },
     { header: '送出時間', key: 'submittedAt', width: 22 },
   ]
   for (const response of data.audioResponses) {
@@ -583,6 +588,12 @@ export async function exportSessionReport(data: SessionReportData, analysis: Ses
       strengths: item?.strengths.join('\n') || '',
       improvements: item?.improvements.join('\n') || '',
       limitations: item?.limitations.join('\n') || '',
+      referenceText: item?.pronunciation?.reference_text ?? '',
+      pronunciationAccuracy: item?.pronunciation?.accuracy ?? '',
+      pronunciationFluency: item?.pronunciation?.fluency ?? '',
+      pronunciationProsody: item?.pronunciation?.prosody ?? '',
+      pronunciationObservations: item?.pronunciation?.observations
+        .map(({ excerpt, observation, practice }) => `${excerpt}：${observation}（練習方式：${practice}）`).join('\n') ?? '',
       submittedAt: formatDate(response.submitted_at),
     })
   }

@@ -38,7 +38,8 @@ async function audioCase(answerSeconds) {
     navigator: { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) } },
     window: { setInterval: () => 1, clearInterval() {} }, URL: { createObjectURL: () => 'blob:preview', revokeObjectURL: url => revoked.push(url) },
     require: name => name === 'react' ? hooks : name.includes('/audio') ? { recordingToWav: async () => new Blob(['wav']) }
-      : name.includes('questionTiming') ? { formatSeconds: String } : name.includes('participantI18n') ? { participantText: (_locale, key) => key } : require(name),
+      : name.includes('questionTiming') ? { formatSeconds: String } : name.includes('participantI18n') ? { participantText: (_locale, key) => key }
+      : name === './PronunciationFeedback' ? load('src/components/PronunciationFeedback.tsx') : require(name),
   })
   const props = { question: { id: 'q', type: 'oral_response', status: 'active', answer_seconds: answerSeconds, prepare_seconds: null }, busy: false, response: null,
     onSubmit: async () => { submitted++ } }
