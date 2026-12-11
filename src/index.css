@@ -497,7 +497,7 @@ h2 {
 .desktop-shell .presenter-page:not(.controls-open) .qr-box svg {
   height: auto;
   max-width: 100%;
-  width: 156px;
+  width: 240px;
 }
 
 .desktop-shell .presenter-page.controls-open .qr-floating {
@@ -650,8 +650,9 @@ h2 {
 
 .qr-floating .qr-box svg {
   display: block;
-  height: 172px;
-  width: 172px;
+  height: auto;
+  max-width: 100%;
+  width: 240px;
 }
 
 .qr-floating .join-url {
@@ -696,11 +697,7 @@ h2 {
   white-space: nowrap;
 }
 
-/* The collapsed window is 194px wide (CONTROL_COLLAPSED in electron/main.cjs),
-   leaving the heading 166px — and the icon, 加入場次 and two 32px buttons want
-   180. Nothing in the row was allowed to shrink, so it overflowed to the right
-   and the buttons spilled out of the card. Letting the title give way keeps them
-   inside; the small inset then holds them clear of the 16px corner. */
+/* Keep the title and window buttons within the QR card at narrow widths. */
 .qr-window-actions {
   -webkit-app-region: no-drag;
   align-items: center;
@@ -3921,10 +3918,7 @@ h2 {
     min-width: 48px;
   }
 
-  /* A touch display enlarges these, and the collapsed window is only 194px wide:
-     at 36px the icon, the title and two buttons together want more room than the
-     heading has, the row overflows, and the buttons slide out past the card. 32
-     is still a fair target and leaves the row eight pixels to spare. */
+  /* Keep the QR window buttons compact on touch displays. */
   .desktop-shell .qr-window-actions button {
     min-height: 32px;
     min-width: 32px;
