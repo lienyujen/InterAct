@@ -271,18 +271,41 @@ Deno.serve(async (req) => {
     // The owner is here precisely because this machine never held a token for
     // the class it is trying to tidy up, so demanding one would defeat the point.
     const owner = isOwner(input)
+    if (action === 'resume_session' && !validUuid(sessionId)) {
+      return jsonResponse({ message: '場次資料不正確。' }, 400)
+    }
     if (!sessionId || !action || (!presenterToken && !owner)) {
+      if (action === 'resume_session') return jsonResponse({ message: ownerRefusalMessage(input) }, 403)
       return jsonResponse({ message: '缺少講者操作所需資料。' }, 400)
     }
 
-    const keyRecord = presenterToken
-      ? (await supabase
+    const { data: keyRecord, error: keyLookupError } = presenterToken
+      ? await supabase
         .from('presenter_session_keys')
         .select('session_id')
         .eq('session_id', sessionId)
         .eq('token_hash', await hashPresenterToken(presenterToken))
-        .maybeSingle()).data
-      : null
+        .maybeSingle()
+      : { data: null, error: null }
+    if (keyLookupError) throw keyLookupError
+    if (action === 'resume_session') {
+      if (!keyRecord && !owner) return jsonResponse({ message: ownerRefusalMessage(input) }, 403)
+      const { data: activeSession, error: sessionError } = await supabase.from('sessions')
+        .select('id').eq('id', sessionId).eq('status', 'active').maybeSingle()
+      if (sessionError) throw sessionError
+      if (!activeSession) return jsonResponse({ message: '這個場次已關閉或不存在。' }, 409)
+      if (keyRecord) return jsonResponse({ presenterToken })
+
+      const newToken = `${crypto.randomUUID()}${crypto.randomUUID()}`.replaceAll('-', '')
+      const { error: issueError } = await supabase.from('presenter_session_keys')
+        .insert({ session_id: sessionId, token_hash: await hashPresenterToken(newToken) })
+      if (issueError?.code === '23505') {
+        return jsonResponse({ message: 'Supabase 尚未支援跨電腦接手。請先在新版的系統設定執行自動部署。' }, 409)
+      }
+      if (issueError) throw issueError
+      return jsonResponse({ presenterToken: newToken })
+    }
+
     if (!keyRecord && !owner) return jsonResponse({ message: '講者權限驗證失敗。' }, 403)
 
     if (action === 'change_classroom_groups') {

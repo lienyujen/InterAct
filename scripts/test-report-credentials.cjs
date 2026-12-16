@@ -55,6 +55,79 @@ async function backend(input, expectedOwner, validToken = false) {
   return { status: response.status, tables }
 }
 
+async function testSessionHandoff() {
+  const sessionId = '11111111-1111-4111-8111-111111111111'
+  const oldToken = 'original'
+  const hashes = new Set([`hash:${oldToken}`])
+  let active = true
+  let handler
+  const ownerContext = { exports: {}, Deno: { env: { get: () => 'correct' } }, TextEncoder }
+  vm.runInNewContext(compile(read('supabase/functions/_shared/owner.ts')), ownerContext)
+  const db = {
+    from(table) {
+      const filters = new Map()
+      return {
+        select() { return this },
+        eq(key, value) { filters.set(key, value); return this },
+        async maybeSingle() {
+          assert.equal(filters.get(table === 'sessions' ? 'id' : 'session_id'), sessionId)
+          if (table === 'sessions') {
+            assert.equal(filters.get('status'), 'active')
+            return { data: active ? { id: sessionId } : null }
+          }
+          assert.equal(table, 'presenter_session_keys')
+          return { data: hashes.has(filters.get('token_hash')) ? { session_id: sessionId } : null }
+        },
+        async insert(row) {
+          assert.equal(table, 'presenter_session_keys')
+          assert.equal(row.session_id, sessionId)
+          assert.match(row.token_hash, /^hash:[a-f0-9]{64}$/)
+          hashes.add(row.token_hash)
+          return { error: null }
+        },
+      }
+    },
+  }
+  vm.runInNewContext(compile(read('supabase/functions/presenter-action/index.ts')), {
+    exports: {}, crypto, Response, console, Deno: { serve: fn => { handler = fn } },
+    require: name => name.includes('/owner') ? ownerContext.exports : name.includes('/supabase') ? {
+      getAdminClient: () => db, hashPresenterToken: async token => `hash:${token}`,
+    } : { jsonResponse: (body, status = 200) => Response.json(body, { status }) },
+  })
+  const resume = fields => handler({
+    method: 'POST', json: async () => ({ action: 'resume_session', sessionId, ...fields }),
+  })
+  assert.equal((await resume({})).status, 403)
+  assert.equal((await resume({ ownerKey: 'wrong', presenterToken: 'stale' })).status, 403)
+  assert.equal((await resume({ ownerKey: 'correct', sessionId: 'invalid' })).status, 400)
+  assert.equal(hashes.size, 1)
+
+  let localToken = null
+  const frontend = { exports: {}, Error, require: name => name === './presenterAuth' ? {
+    getPresenterToken: () => localToken,
+    savePresenterToken: (id, token) => { assert.equal(id, sessionId); localToken = token },
+  } : {
+    requireSupabase: () => ({ functions: { invoke: async (name, options) => {
+      assert.equal(name, 'presenter-action')
+      const result = await resume({ ...options.body, ownerKey: 'correct' })
+      if (!result.ok) return { error: Object.assign(new Error('Edge Function error'), { context: result }) }
+      return { data: await result.json() }
+    } } }),
+  } }
+  vm.runInNewContext(compile(read('src/lib/presenterSessions.ts')), frontend)
+  await frontend.exports.resumeManagedSession(sessionId)
+  assert.match(localToken, /^[a-f0-9]{64}$/)
+  const newToken = localToken
+  await frontend.exports.resumeManagedSession(sessionId)
+  assert.equal(localToken, newToken)
+  assert.equal(hashes.size, 2)
+  assert.equal((await (await resume({ presenterToken: oldToken })).json()).presenterToken, oldToken)
+  assert.equal((await (await resume({ presenterToken: newToken })).json()).presenterToken, newToken)
+  active = false
+  await assert.rejects(frontend.exports.resumeManagedSession(sessionId), /場次已關閉/)
+  assert.equal(hashes.size, 2)
+}
+
 async function main() {
   // A nonexistent fixture session stops authorized requests at 404 before AI
   // or any writes. Unauthorized callers must stop at 403 before session reads.
@@ -84,6 +157,7 @@ async function main() {
   assert.equal(page.includes('getPresenterToken'), false)
   assert.match(read('src/lib/presenterSessions.ts'), /!credentials.length && !hasOwnerKey\(\)/)
   assert.match(read('src/lib/supabase.ts'), /ownerFunctions = new Set\([^\n]*'analyze-session'/)
-  console.log('PASS: historical report owner access, token compatibility, missing/wrong-key rejection, no paid AI calls')
+  await testSessionHandoff()
+  console.log('PASS: historical report access, cross-device credential issuance and reuse, unauthorized and ended-session rejection')
 }
 main().catch(error => { console.error(error); process.exitCode = 1 })

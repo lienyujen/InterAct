@@ -1,5 +1,5 @@
 import type { Session } from '../types'
-import { listPresenterCredentials, removePresenterToken } from './presenterAuth'
+import { getPresenterToken, listPresenterCredentials, removePresenterToken, savePresenterToken } from './presenterAuth'
 import { requireSupabase } from './supabase'
 import { hasOwnerKey } from './ownerKey'
 
@@ -34,6 +34,25 @@ export async function endManagedSession(sessionId: string, presenterToken?: stri
     body: presenterToken ? { action: 'end_session', sessionId, presenterToken } : { action: 'end_session', sessionId },
   })
   if (error) throw new Error(await functionErrorMessage(error, '無法關閉場次。'))
+}
+
+export async function resumeManagedSession(sessionId: string) {
+  const presenterToken = getPresenterToken(sessionId)
+  const { data, error } = await requireSupabase().functions.invoke('presenter-action', {
+    body: { action: 'resume_session', sessionId, presenterToken },
+  })
+  if (error) {
+    const message = await functionErrorMessage(error, '無法接手這個場次。')
+    if (message === '不支援的講者操作。') {
+      if (presenterToken) return
+      throw new Error('Supabase 尚未支援跨電腦接手。請先在新版的系統設定執行自動部署。')
+    }
+    throw new Error(message)
+  }
+  if (typeof data?.presenterToken !== 'string' || !data.presenterToken) {
+    throw new Error('接手場次時沒有取得講者權限。')
+  }
+  savePresenterToken(sessionId, data.presenterToken)
 }
 
 export async function deleteManagedSession(sessionId: string, presenterToken?: string | null) {

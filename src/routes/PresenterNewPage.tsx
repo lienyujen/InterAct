@@ -7,7 +7,7 @@ import { SetupNotice } from '../components/SetupNotice'
 import { BackendSetup } from '../components/BackendSetup'
 import { getPresenterToken, savePresenterToken } from '../lib/presenterAuth'
 import { hasOwnerKey } from '../lib/ownerKey'
-import { deleteManagedSession, endManagedSession, listManagedSessions } from '../lib/presenterSessions'
+import { deleteManagedSession, endManagedSession, listManagedSessions, resumeManagedSession } from '../lib/presenterSessions'
 import type { ManagedSession } from '../lib/presenterSessions'
 import { isSupabaseConfigured, requireSupabase } from '../lib/supabase'
 
@@ -97,9 +97,18 @@ export function PresenterNewPage() {
     void openManagement()
   }, [location.state, navigate])
 
-  function rejoinSession(session: ManagedSession) {
+  async function rejoinSession(session: ManagedSession) {
     if (session.status !== 'active') return
-    navigate(`/presenter/${session.id}`)
+    setManagementBusy(true)
+    setManagementError('')
+    try {
+      await resumeManagedSession(session.id)
+      navigate(`/presenter/${session.id}`)
+    } catch (err) {
+      setManagementError(err instanceof Error ? err.message : '無法接手這個場次。')
+    } finally {
+      setManagementBusy(false)
+    }
   }
 
   async function runPendingAction() {
@@ -147,7 +156,7 @@ export function PresenterNewPage() {
         <div className="managed-session-actions">
           {session.status === 'active' ? (
             <>
-              <button type="button" onClick={() => rejoinSession(session)} disabled={managementBusy}>
+              <button type="button" onClick={() => void rejoinSession(session)} disabled={managementBusy}>
                 <LogIn size={17} />重新加入場次
               </button>
               <button className="ghost-button" type="button" onClick={() => setPendingAction({ type: 'end', session })} disabled={managementBusy}>

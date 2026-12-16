@@ -1,7 +1,7 @@
 {
   "name": "interact",
   "private": true,
-  "version": "1.11.3",
+  "version": "1.11.4",
   "description": "InterAct real-time classroom interaction system",
   "author": "Yujen Lien",
   "license": "PolyForm-Noncommercial-1.0.0",
@@ -44,7 +44,7 @@
     "@vitejs/plugin-react": "^6.0.4",
     "concurrently": "^10.0.3",
     "cross-env": "^10.1.0",
-    "electron": "^43.2.0",
+    "electron": "^43.9.2",
     "electron-builder": "^26.15.3",
     "oxlint": "^1.75.0",
     "typescript": "~6.0.2",

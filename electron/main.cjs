@@ -1,7 +1,8 @@
-const { app, BrowserWindow, desktopCapturer, ipcMain, screen, shell, systemPreferences } = require('electron')
+const { app, BrowserWindow, crashReporter, desktopCapturer, ipcMain, screen, shell, systemPreferences } = require('electron')
 const { fitAndCentre, overlayBoundsFor } = require('./windowPlacement.cjs')
 const path = require('node:path')
 const fs = require('node:fs')
+const os = require('node:os')
 const portableConfig = require('./portableConfig.cjs')
 
 function logFatalError(scope, error) {
@@ -39,6 +40,30 @@ process.on('unhandledRejection', (reason) => logFatalError('unhandledRejection',
 // occlusion tracking throttles rendering for windows it thinks are covered,
 // which fights that pattern; disable it like other frequently-hidden apps do.
 app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion')
+
+if (process.platform === 'win32') {
+  try {
+    crashReporter.start({ uploadToServer: false })
+  } catch (error) {
+    logFatalError('crashReporter', error)
+  }
+}
+
+function writeProcessExit(event, details) {
+  writeDiagnostic({
+    event,
+    ...details,
+    electron: process.versions.electron,
+    os: os.release(),
+  })
+}
+
+app.on('child-process-gone', (_event, details) => {
+  if (details.reason === 'clean-exit') return
+  writeProcessExit('desktop-child-process-gone', {
+    type: details.type, reason: details.reason, exitCode: details.exitCode,
+  })
+})
 
 const isDesktopDev = process.env.INTERACT_DESKTOP_DEV === '1'
 const APP_USER_MODEL_ID = 'tw.interact.presenter.desktop'
@@ -109,6 +134,12 @@ function requireUuid(value, label = 'session') {
 }
 
 function configureWebContents(window) {
+  const title = window.getTitle()
+  window.webContents.on('render-process-gone', (_event, { reason, exitCode }) => {
+    if (reason === 'clean-exit') return
+    writeProcessExit('desktop-renderer-gone', { window: title, reason, exitCode })
+  })
+
   window.webContents.setWindowOpenHandler(({ url }) => {
     try {
       const parsed = new URL(url)
@@ -190,8 +221,15 @@ function createWindow() {
     console.error('InterAct failed to load', { errorCode, errorDescription, validatedUrl })
   })
 
-  mainWindow.webContents.on('render-process-gone', (_event, details) => {
-    console.error('InterAct renderer process gone', details)
+  const controlWindow = mainWindow
+  let lastRecoveryAt = null
+  controlWindow.webContents.on('render-process-gone', (_event, { reason }) => {
+    if (isQuitting || controlWindow.isDestroyed() || !['crashed', 'abnormal-exit', 'oom', 'killed'].includes(reason)) return
+    const now = Date.now()
+    if (lastRecoveryAt !== null && now - lastRecoveryAt < 60_000) return
+    lastRecoveryAt = now
+    // Reload the same HashRouter URL so a renderer crash does not end the class.
+    controlWindow.webContents.reload()
   })
 
   mainWindow.on('restore', () => {

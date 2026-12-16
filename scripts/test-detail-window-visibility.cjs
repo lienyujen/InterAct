@@ -46,4 +46,63 @@ calls.length = 0
 context.reportWindow = {}
 context.bringControlToFront(true)
 assert.deepEqual(calls, [], 'Report window behavior must remain unchanged')
-console.log('PASS: detail window hides presenter; closing restores it; report behavior preserved')
+
+const windowEvents = new Map()
+const rendererEvents = new Map()
+let now = 100
+let reloads = 0
+let destroyed = false
+const recoveredWindow = {
+  getTitle: () => 'InterAct Presenter',
+  once() {},
+  on: (event, listener) => windowEvents.set(event, listener),
+  isDestroyed: () => destroyed,
+  webContents: {
+    on(event, listener) {
+      const listeners = rendererEvents.get(event) || []
+      listeners.push(listener)
+      rendererEvents.set(event, listeners)
+    },
+    setWindowOpenHandler() {},
+    reload() { reloads++ },
+  },
+}
+const exits = []
+const recoveryContext = {
+  APP_WINDOW_ICON_PATH: 'icon.ico', __dirname, path, mainWindow: null, isQuitting: false,
+  Date: { now: () => now },
+  BrowserWindow: function () { return recoveredWindow },
+  applyTaskbarIdentity() {}, loadAppRoute() {},
+  writeProcessExit: (name, details) => exits.push([name, details]),
+}
+for (const name of ['configureWebContents', 'createWindow']) {
+  const start = source.indexOf(`function ${name}(`)
+  const declaration = source.slice(start, source.indexOf('\n}\n', start) + 3)
+  vm.runInNewContext(declaration, recoveryContext)
+}
+recoveryContext.createWindow()
+function rendererExited(reason, exitCode = 1) {
+  for (const listener of rendererEvents.get('render-process-gone')) listener(null, { reason, exitCode })
+}
+rendererExited('clean-exit', 0)
+assert.equal(reloads, 0)
+assert.equal(exits.length, 0)
+rendererExited('crashed')
+assert.equal(reloads, 1)
+assert.equal(exits[0][0], 'desktop-renderer-gone')
+assert.equal(exits[0][1].window, 'InterAct Presenter')
+assert.equal(exits[0][1].exitCode, 1)
+rendererExited('crashed')
+assert.equal(reloads, 1, 'Repeated crashes must not cause a reload loop')
+now += 61_000
+rendererExited('killed')
+assert.equal(reloads, 2)
+now += 61_000
+destroyed = true
+rendererExited('crashed')
+assert.equal(reloads, 2)
+destroyed = false
+recoveryContext.isQuitting = true
+rendererExited('crashed')
+assert.equal(reloads, 2)
+console.log('PASS: detail window visibility, renderer diagnostics and bounded same-window recovery')
