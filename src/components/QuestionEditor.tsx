@@ -139,6 +139,7 @@ export function QuestionEditor({ error, open, previewUrl, groupRoster, onCancel,
   useEffect(() => {
     if (!open) return
     setType('multiple_choice')
+    setShareScreenshot(false)
     setOptions(['A', 'B', 'C', 'D'])
     setAllowMultiple(false)
     setPromptText('')
@@ -303,7 +304,7 @@ export function QuestionEditor({ error, open, previewUrl, groupRoster, onCancel,
               key={item.type}
               type="button"
               onClick={() => {
-                if (item.type !== 'camera_poll') { setType(item.type); return }
+                if (item.type !== 'camera_poll') { setType(item.type); setShareScreenshot(false); return }
                 onCreate({ type: 'camera_poll', targetParticipantIds, options: ['A', 'B', 'C', 'D'],
                   cameraGestureMap: ['一根手指', '兩根手指', '三根手指', '四根手指'],
                   promptText: promptText.trim(), allowMultiple: false,
@@ -368,8 +369,8 @@ export function QuestionEditor({ error, open, previewUrl, groupRoster, onCancel,
             <p className="muted question-type-hint">下一步將開啟螢幕中央的大視窗，可選是非題、選擇題、理解度／信心投票、舉手、站立／坐下、左右動作、體育模仿或自訂活動，再預覽、拍照與確認統計。</p>
           </div>
         )}
-        {(type === 'ordering' || type === 'matching') && (
-          <label className="multi-select-setting" title="預設不送。排序題若是切圖出的題，原圖就是答案">
+        {['ordering', 'matching', 'multiple_choice', 'poll'].includes(type) && (
+          <label className="multi-select-setting" title="預設不送截圖">
             <input
               checked={shareScreenshot}
               type="checkbox"

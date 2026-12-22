@@ -241,6 +241,7 @@ export async function exportSessionReport(data: SessionReportData, analysis: Ses
       quizAttempts: data.customQuizResults.attempts,
       buzzerWins: buzzerWinsFrom(data.buzzerEvents),
       uploadMarks: data.fileResponses,
+      audioMarks: data.audioResponses,
       boardPosts: data.boardPosts,
     }).map((row) => [row.participant.id, row]),
   )
@@ -262,6 +263,7 @@ export async function exportSessionReport(data: SessionReportData, analysis: Ses
     { header: '彈幕次數', key: 'messageCount', width: 14 },
     { header: '作答次數', key: 'answerCount', width: 14 },
     { header: '上傳作答分數', key: 'uploadScore', width: 14 },
+    { header: '錄音作答分數', key: 'audioScore', width: 14 },
   ]
 
   const bonusByParticipant = new Map<string, number>()
@@ -294,6 +296,7 @@ export async function exportSessionReport(data: SessionReportData, analysis: Ses
       // Blank rather than 0 when nothing was marked, so an empty cell always
       // means "no upload marked" instead of "marked and scored nothing".
       uploadScore: participation?.uploadScore ?? '',
+      audioScore: participation?.audioScore ?? '',
     }
   }
 

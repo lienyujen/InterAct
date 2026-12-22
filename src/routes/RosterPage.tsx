@@ -10,7 +10,7 @@ import { useSessionPresence } from '../lib/useSessionPresence'
 import { buzzerWinsFrom, participationRows } from '../lib/participation'
 import { getRoster, getSessionRosterId, matchRoster } from '../lib/classRoster'
 import type { ClassRoster } from '../lib/classRoster'
-import type { ParticipationRow } from '../lib/participation'
+import type { ParticipationAudio, ParticipationRow } from '../lib/participation'
 import type { Answer, BoardPost, ClassroomGroup, FileResponse, Message, Participant, ParticipantPoint, Question, Session, SessionCustomQuizResults, SessionEvent } from '../types'
 
 const sortModes = ['engagement', 'name', 'joined', 'group'] as const
@@ -60,6 +60,7 @@ export function RosterPage() {
   // is actually on.
   const [session, setSession] = useState<Session | null>(null)
   const [uploadMarks, setUploadMarks] = useState<FileResponse[]>([])
+  const [audioMarks, setAudioMarks] = useState<ParticipationAudio[]>([])
   const [events, setEvents] = useState<SessionEvent[]>([])
   const [sort, setSort] = useState<SortMode>('engagement')
   const [roster, setRoster] = useState<ClassRoster | null>(null)
@@ -113,7 +114,7 @@ export function RosterPage() {
     // would be wrong without them.
     const presenterToken = getPresenterToken(sessionId)
     if (!presenterToken) return
-    const [quizResult, uploadResult, boardResult] = await Promise.all([
+    const [quizResult, uploadResult, audioResult, boardResult] = await Promise.all([
       supabase.functions.invoke('presenter-action', {
         body: { action: 'get_session_custom_quiz_results', sessionId, presenterToken },
       }),
@@ -121,10 +122,14 @@ export function RosterPage() {
         body: { action: 'get_file_responses', sessionId, presenterToken },
       }),
       supabase.functions.invoke('presenter-action', {
+        body: { action: 'get_session_audio_scores', sessionId, presenterToken },
+      }),
+      supabase.functions.invoke('presenter-action', {
         body: { action: 'get_session_board_posts', sessionId, presenterToken },
       }),
     ])
     if (quizResult.data) setQuiz(quizResult.data as SessionCustomQuizResults)
+    if (!audioResult.error && Array.isArray(audioResult.data?.responses)) setAudioMarks(audioResult.data.responses)
     setUploadMarks((uploadResult.data?.responses || []) as FileResponse[])
     setBoardPosts((boardResult.data?.posts || []) as BoardPost[])
   }, [sessionId])
@@ -183,6 +188,9 @@ export function RosterPage() {
     }
     channel.on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'sessions', filter: `id=eq.${sessionId}` }, scheduleLoad)
     channel.subscribe()
+    const scoresChannel = supabase.channel(`standings:${sessionId}`)
+      .on('broadcast', { event: 'score_sources_changed' }, scheduleLoad)
+      .subscribe()
     // Attention is reported on a heartbeat rather than as a row change, so the
     // figures need a nudge to stay current.
     const timer = window.setInterval(() => void load(), 20_000)
@@ -190,6 +198,7 @@ export function RosterPage() {
       window.clearInterval(timer)
       if (reloadTimer.current !== null) window.clearTimeout(reloadTimer.current)
       void supabase.removeChannel(channel)
+      void supabase.removeChannel(scoresChannel)
     }
   }, [applyParticipant, load, scheduleLoad, sessionId])
 
@@ -238,6 +247,7 @@ export function RosterPage() {
       quizAttempts: quiz?.attempts || [],
       buzzerWins: buzzerWinsFrom(events),
       uploadMarks,
+      audioMarks,
       boardPosts,
     })
     const byParticipantId = new Map(computed.map((row) => [row.participant.id, row]))
@@ -290,7 +300,7 @@ export function RosterPage() {
   // boardPosts belongs here: the cards arrive from their own call, so a memo
   // that did not watch them left 未作答 wrong until something else happened to
   // change and force a recompute.
-  }, [answers, boardPosts, events, groupState, messages, onlineParticipantIds, participants, pointsByParticipant, questions, quiz, roster, uploadMarks])
+  }, [answers, audioMarks, boardPosts, events, groupState, messages, onlineParticipantIds, participants, pointsByParticipant, questions, quiz, roster, uploadMarks])
 
   const sortedRows = useMemo(() => {
     const scored = rows.some((row) => (row.participation?.score || 0) > 0)
@@ -538,7 +548,7 @@ export function RosterPage() {
                 <span className="roster-name">
                   {row.name}
                   {participation && splitDeviceNumbers.has(participation.participant.id) && (
-                    <span className="roster-tag is-quiet">裝置 {splitDeviceNumbers.get(participation.participant.id)}</span>
+                    <span className="roster-tag is-quiet">{splitDeviceNumbers.get(participation.participant.id)}</span>
                   )}
                   {(participation?.participant.device_count ?? 1) > 1 && participation && (
                     <button className="roster-device-link" type="button" disabled={busy}
@@ -585,6 +595,7 @@ export function RosterPage() {
                         `答對 ${participation.correctCount}`,
                         `彈幕 ${participation.messageCount}`,
                         `搶答 ${participation.quickCount}`,
+                        participation.audioScore !== null ? `錄音作答 ${participation.audioScore} 分` : '',
                         participation.uploadScore !== null ? `上傳作答 ${participation.uploadScore} 分` : '',
                         row.points > 0 ? `老師加分 +${row.points}` : '',
                       ].filter(Boolean).join('．')}

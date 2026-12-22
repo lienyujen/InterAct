@@ -4,8 +4,8 @@ declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void }
 
 // A second delivery path for a dropped row event, not an authority to change
 // state. Receivers read their own row; no names, tokens or scores are sent.
-function notify(supabase: ReturnType<typeof getAdminClient>, sessionId: string, event: string, payload: Record<string, unknown>) {
-  const channel = supabase.channel(`standings:${sessionId}`)
+function notify(supabase: ReturnType<typeof getAdminClient>, topic: string, event: string, payload: Record<string, unknown>) {
+  const channel = supabase.channel(topic)
   const task = channel.httpSend(event, payload)
     .catch(() => { console.warn('Classroom synchronization notification unavailable') })
     .finally(() => supabase.removeChannel(channel))
@@ -14,9 +14,18 @@ function notify(supabase: ReturnType<typeof getAdminClient>, sessionId: string, 
 }
 
 export function notifyHandsLowered(supabase: ReturnType<typeof getAdminClient>, sessionId: string, participantId: string) {
-  notify(supabase, sessionId, 'hands_lowered', { participantId })
+  notify(supabase, `standings:${sessionId}`, 'hands_lowered', { participantId })
 }
 
 export function notifyQuizScoreChanged(supabase: ReturnType<typeof getAdminClient>, sessionId: string) {
-  notify(supabase, sessionId, 'score_sources_changed', { source: 'quiz' })
+  notifyScoreSourceChanged(supabase, sessionId, 'quiz')
+}
+
+export function notifyScoreSourceChanged(supabase: ReturnType<typeof getAdminClient>, sessionId: string, source: 'quiz' | 'audio' | 'hotspot') {
+  notify(supabase, `standings:${sessionId}`, 'score_sources_changed', { source })
+}
+
+export function notifyHotspotScored(supabase: ReturnType<typeof getAdminClient>, sessionId: string, questionId: string) {
+  notifyScoreSourceChanged(supabase, sessionId, 'hotspot')
+  notify(supabase, `hotspot:${questionId}`, 'refresh', { scored: true })
 }

@@ -10,7 +10,7 @@ import { requireSupabase } from '../lib/supabase'
 type Scores = Array<{ participant_id: string; hits: number }>
 type HotspotResult = {
   question: { id: string; title: string; prompt_text: string | null; max_pins: number | null; status?: string; hotspot_live?: boolean }
-  answers: Array<{ participant_id: string; participant_name: string; answer_values: string[] | null }>
+  answers: Array<{ participant_id: string; participant_name: string; answer_values: string[] | null; device_number?: number }>
   imageUrl: string | null
   anonymousEnabled?: boolean
   scorecard?: { areas: HotspotArea[]; scores: Scores; legacy?: boolean } | null
@@ -77,9 +77,11 @@ export function HotspotReview({ sessionId, questionId, anonymousEnabled, onClose
   const sessionAnonymous = anonymousEnabled || Boolean(result?.anonymousEnabled)
   const hiddenNames = sessionAnonymous || anonymous
   const answers = result?.answers || []
+  const displayName = (entry: HotspotResult['answers'][number]) => entry.device_number
+    ? `${entry.participant_name} ${entry.device_number}` : entry.participant_name
   const pins = answers.flatMap((entry, index) => parsePins(entry.answer_values).map(point => ({
     ...point,
-    label: pinLabel(entry.participant_name, hiddenNames, index),
+    label: pinLabel(displayName(entry), hiddenNames, index),
     color: pinColor(entry.participant_id),
   })))
   const locked = result?.question.status === 'stopped'
@@ -161,7 +163,7 @@ export function HotspotReview({ sessionId, questionId, anonymousEnabled, onClose
                 <ul aria-label="計分結果">
                   {answers.map((answer, index) => (
                     <li key={answer.participant_id}>
-                      <span>{hiddenNames ? `學員 ${index + 1}` : answer.participant_name}</span>
+                      <span>{hiddenNames ? `學員 ${index + 1}` : displayName(answer)}</span>
                       <strong>{2 * (hitsByStudent.get(answer.participant_id) || 0)} 分</strong>
                     </li>
                   ))}

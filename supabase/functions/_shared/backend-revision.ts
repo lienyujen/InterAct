@@ -4,6 +4,7 @@ export const backendRevisions = [
   { revision: 1, functions: ['presenter-action', 'participant-action', 'analyze-question', 'analyze-session', 'create-session', 'generate-exit-ticket', 'shorten-url', 'openai-realtime-session', 'gemini-caption-relay'], schema: true, features: ['作答批改', '圖上點選', '自訂測驗計時'] },
   { revision: 2, functions: ['presenter-action', 'participant-action', 'analyze-session'], schema: true, features: ['分組加分', '同名裝置合併', '檔案下載與問卷'] },
   { revision: 3, functions: ['presenter-action', 'participant-action', 'analyze-session'], schema: true, features: ['PDF 問卷、矩陣題與選填題'] },
+  { revision: 4, functions: ['presenter-action'], schema: false, features: ['圖上點選加分更新', '錄音評分權重', '選擇題與投票截圖設定'] },
 ]
 
 export const backendStatusSlug = 'backend-update-status'

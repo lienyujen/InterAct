@@ -491,6 +491,20 @@ export function ParticipantPage() {
     return () => window.clearTimeout(timer)
   }, [loadAll, pageVisible])
 
+  const liveHotspotId = question?.hotspot_live ? question.id : undefined
+  useEffect(() => {
+    if (!liveHotspotId || !participantId || !pageVisible) return
+    const supabase = requireSupabase()
+    const channel = supabase.channel(`hotspot:${liveHotspotId}`)
+      .on('broadcast', { event: 'refresh' }, message => {
+        if (message.payload?.scored !== true) return
+        readCache.current.invalidate('answers')
+        void loadAll()
+      })
+      .subscribe()
+    return () => { void supabase.removeChannel(channel) }
+  }, [liveHotspotId, pageVisible, participantId, loadAll])
+
   const quizWaiting = quizData?.attempt?.status === 'grading'
     || question?.type === 'custom_quiz' && !quizData && (!quizLoadError || quizLoadRetryable)
   useEffect(() => {
@@ -579,7 +593,11 @@ export function ParticipantPage() {
     if (!isSupabaseConfigured || !liveSessionId || !participantId) return
     const supabase = requireSupabase()
     const channel = classroomChanges(supabase, sessionId, participantId, broadcastSync)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'questions', filter: `session_id=eq.${sessionId}` }, () => { readCache.current.invalidate('questions'); scheduleLoad() })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'questions', filter: `session_id=eq.${sessionId}` }, () => {
+        readCache.current.invalidate('questions')
+        readCache.current.invalidate('answers')
+        scheduleLoad()
+      })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'answers', filter: `participant_id=eq.${participantId}` }, () => { readCache.current.invalidate('answers'); scheduleLoad() })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'screenshots', filter: `session_id=eq.${sessionId}` }, () => { readCache.current.invalidate('screenshots'); scheduleLoad() })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'exit_tickets', filter: `participant_id=eq.${participantId}` }, () => { readCache.current.invalidate('exit_tickets'); scheduleLoad() })

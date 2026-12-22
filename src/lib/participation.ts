@@ -1,4 +1,4 @@
-import type { Answer, BoardPost, FileResponse, Message, Participant, Question, QuizAttempt } from '../types'
+import type { Answer, AudioResponse, BoardPost, FileResponse, Message, Participant, Question, QuizAttempt } from '../types'
 import { repeatScoring } from './repeatScoring'
 
 // One definition of "how involved was this student", shared by the live roster
@@ -37,6 +37,7 @@ export type ParticipationRow = {
   // and how many of those there were. Null before anything has been marked.
   uploadScore: number | null
   uploadCount: number
+  audioScore: number | null
   // What the page itself measured: open, but behind something else.
   unfocusedMs: number
   focusStreakMs: number
@@ -52,6 +53,7 @@ export type ParticipationRow = {
 
 export type ParticipationQuiz = Pick<QuizAttempt, 'question_id' | 'participant_id' | 'submitted_at' | 'status' | 'total_score' | 'max_score'>
 export type ParticipationUpload = Pick<FileResponse, 'question_id' | 'participant_id' | 'submitted_at' | 'analysis_status' | 'analysis_json'>
+export type ParticipationAudio = Pick<AudioResponse, 'question_id' | 'participant_id' | 'submitted_at' | 'score' | 'analysis_status'>
 export type ParticipationPost = Pick<BoardPost, 'question_id' | 'participant_id' | 'deleted_at' | 'reply_to'>
 
 type Input = {
@@ -67,6 +69,7 @@ type Input = {
   // Marked uploads. Only rows the presenter actually paid to mark carry a
   // score, so an unmarked class simply scores as it did before.
   uploadMarks?: ParticipationUpload[]
+  audioMarks?: ParticipationAudio[]
   // Cards on a 討論板. They are answers — a student who put three things on the
   // wall has taken part in that question — but they live in their own table, so
   // without them the roster reported everyone as 未作答 no matter how much they
@@ -90,6 +93,7 @@ export function participationRows(input: Input): ParticipationRow[] {
   const repeats = repeatScoring(input.questions)
   input = { ...input, questions: repeats.questions, answers: repeats.latest(input.answers),
     quizAttempts: repeats.latest(input.quizAttempts), uploadMarks: repeats.latest(input.uploadMarks || []),
+    audioMarks: repeats.latest(input.audioMarks || []),
     boardPosts: input.boardPosts?.map(post => ({ ...post, question_id: repeats.root(post.question_id) })),
   }
   const asked = answerableQuestions(input.questions)
@@ -142,6 +146,15 @@ export function participationRows(input: Input): ParticipationRow[] {
     current.total += marked
     current.count += 1
     uploadByParticipant.set(mark.participant_id, current)
+  }
+
+  const audioByParticipant = new Map<string, { total: number; count: number }>()
+  for (const mark of input.audioMarks || []) {
+    if (mark.analysis_status !== 'success' || typeof mark.score !== 'number' || !Number.isFinite(mark.score)) continue
+    const summary = audioByParticipant.get(mark.participant_id) || { total: 0, count: 0 }
+    summary.total += mark.score
+    summary.count++
+    audioByParticipant.set(mark.participant_id, summary)
   }
 
   return input.participants.map((participant) => {
@@ -206,6 +219,8 @@ export function participationRows(input: Input): ParticipationRow[] {
     const quiz = quizByParticipant.get(participant.id)
     const upload = uploadByParticipant.get(participant.id)
     const uploadScore = upload ? Math.round(upload.total / upload.count) : null
+    const audio = audioByParticipant.get(participant.id)
+    const audioScore = audio ? Math.round(audio.total / audio.count) : null
 
     let score = 0
     score += [...answeredQuestionIds].filter(id => !liveHotspots.has(id) && !surveys.has(id)).length * 10
@@ -226,6 +241,7 @@ export function participationRows(input: Input): ParticipationRow[] {
     // assessed on screen. Correct uploads also reach correctCount through the
     // answer row the marker writes back, the same as any other question.
     if (uploadScore !== null) score += Math.round((uploadScore / 100) * 20)
+    if (audio && audio.count > 0) score += Math.round((audio.total / (audio.count * 100)) * 20)
     // Attention is worth acknowledging in both directions, but only once the
     // class has run long enough for the figure to mean anything.
     //
@@ -278,6 +294,7 @@ export function participationRows(input: Input): ParticipationRow[] {
       quickCount,
       buzzerWins,
       uploadScore,
+      audioScore,
       uploadCount: upload?.count || 0,
       unfocusedMs,
       focusStreakMs,

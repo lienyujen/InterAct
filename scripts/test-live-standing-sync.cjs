@@ -85,6 +85,7 @@ async function main() {
   }
   const bindings = []; const sent = []; const cleanups = []; const intervals = []; const listeners = new Map()
   let quizAttempts = []
+  let audioMarks = []
   let reads = 0; let privateReads = 0; let failReads = false; let failPrivate = false; let subscribed; let sendStatus = 'ok'
   const channel = {
     on(type, filter, callback) { bindings.push({ type, filter, callback }); return this },
@@ -103,7 +104,7 @@ async function main() {
       privateReads++
       const action = options.body.action
       if (failPrivate) return { data: null, error: new Error('private source unavailable') }
-      return { data: action.includes('quiz') ? { attempts: quizAttempts } : action.includes('board') ? { posts: [] } : { responses: [] }, error: null }
+      return { data: action.includes('quiz') ? { attempts: quizAttempts } : action.includes('board') ? { posts: [] } : { responses: action.includes('audio') ? audioMarks : [] }, error: null }
     } },
   }
   const api = load('src/lib/standings.ts', {
@@ -119,7 +120,7 @@ async function main() {
     groups: [{id:'a'},{id:'b'}], members:{p0:'a',p1:'a',p2:'b'},
   })
   await hookClock.tick(350); await hookClock.tick(1000)
-  assert.equal(reads, 6); assert.equal(privateReads, 3)
+  assert.equal(reads, 6); assert.equal(privateReads, 4)
   const initialScore = sent.at(-1).payload.rows.find(row => row.id === 'p0').score
   const emit = (table, eventType, row) => bindings.find(binding => binding.type === 'postgres_changes' && binding.filter.table === table).callback({ eventType, new: eventType === 'DELETE' ? {} : row, old: eventType === 'DELETE' ? row : {} })
   for (let i = 0; i < 145; i++) {
@@ -136,7 +137,7 @@ async function main() {
   assert.equal(groupsAfterAward.find(row => row.id === 'p0').group.total, 2)
   assert.equal(groupsAfterAward.find(row => row.id === 'p3').group, undefined)
   assert.equal(reads, 6, 'awarding the whole class must do zero extra database reads')
-  assert.equal(privateReads, 3)
+  assert.equal(privateReads, 4)
   const beforeUnchanged = sent.length
   emit('participants', 'UPDATE', db.participants[0])
   await hookClock.tick(1000)
@@ -150,7 +151,7 @@ async function main() {
   assert.equal(reads, 6)
   bindings.find(binding => binding.type === 'broadcast' && binding.filter.event === 'score_sources_changed').callback({ payload: { source: 'quiz' } })
   await hookClock.tick(1000)
-  assert.equal(privateReads, 4, 'answer-key corrections reload only the private quiz source')
+  assert.equal(privateReads, 5, 'answer-key corrections reload only the private quiz source')
   assert.equal(reads, 6)
   failReads = true
   const beforeFailure = sent.length
@@ -190,6 +191,22 @@ async function main() {
   assert.equal(sent.at(-1).payload.rows.find(row => row.id === 'p0').score, withPrivateScore,
     'Failed private reads must retain an already awarded quiz score, not erase it')
   failPrivate = false; await hookClock.tick(5000)
+  audioMarks = [{ question_id: 'spoken', participant_id: 'p0', submitted_at: '2026-10-09T06:00:01Z', score: 80, analysis_status: 'success' }]
+  const scoresChanged = bindings.find(binding => binding.filter.event === 'score_sources_changed').callback
+  scoresChanged({ payload: { source: 'audio' } })
+  await hookClock.tick(1000)
+  assert.equal(sent.at(-1).payload.rows.find(row => row.id === 'p0').score, withPrivateScore + 16,
+    'A manual audio score must add its weighted points without a separate answers event')
+  const withAudioScore = sent.at(-1).payload.rows.find(row => row.id === 'p0').score
+  const hotspot = { id: 'hotspot', session_id: 'class', type: 'hotspot', status: 'active', hotspot_live: true }
+  db.questions.push(hotspot)
+  db.answers.push(...['p0', 'p1'].map(participant_id => ({ id: 'pin-' + participant_id, participant_id,
+    session_id: 'class', question_id: hotspot.id, round: 1, hotspot_score: 2, is_correct: null, submitted_at: '2026-10-09T06:00:02Z' })))
+  const beforeHotspot = sent.at(-1).payload.rows.find(row => row.id === 'p1').score
+  scoresChanged({ payload: { source: 'hotspot' } })
+  await hookClock.tick(1000)
+  assert.equal(sent.at(-1).payload.rows.find(row => row.id === 'p0').score, withAudioScore + 2)
+  assert.equal(sent.at(-1).payload.rows.find(row => row.id === 'p1').score, beforeHotspot + 2)
   sendStatus = 'timed out'
   const transportMessage = { id: 'transport-retry', session_id: 'class', participant_id: 'p0' }
   db.messages.push(transportMessage); emit('messages', 'INSERT', transportMessage)

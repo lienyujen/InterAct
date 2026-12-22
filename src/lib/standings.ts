@@ -19,7 +19,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { groupStandings } from './classroomGroups'
 import { buzzerWinsFrom, participationRows } from './participation'
-import type { Badge } from './participation'
+import type { Badge, ParticipationAudio } from './participation'
 import { getReportCredentials } from './presenterAuth'
 import { createBatchedRefresh, createRealtimeSnapshot } from './realtimeSnapshot'
 import { logDiagnostic } from './diagnostics'
@@ -51,8 +51,8 @@ export function useStandingsBroadcast(sessionId: string, presenceKey: string, gr
   const fullRefresh = useRef(true)
   const ready = useRef(false)
   const generation = useRef(0)
-  const dirtyPrivate = useRef(new Set(['quiz', 'uploads', 'board']))
-  const privateData = useRef<{ quiz: SessionCustomQuizResults | null; uploads: FileResponse[] }>({ quiz: null, uploads: [] })
+  const dirtyPrivate = useRef(new Set(['quiz', 'uploads', 'audio', 'board']))
+  const privateData = useRef<{ quiz: SessionCustomQuizResults | null; uploads: FileResponse[]; audio: ParticipationAudio[] }>({ quiz: null, uploads: [], audio: [] })
   const forceSend = useRef(0)
   const privateRetryAt = useRef(new Map<string, number>())
 
@@ -76,7 +76,7 @@ export function useStandingsBroadcast(sessionId: string, presenceKey: string, gr
         for (const result of [p, q, a, m, e, pt]) if (result.error) throw result.error
         cache.current.replace({ participants: p.data || [], questions: q.data || [], answers: a.data || [], messages: m.data || [], session_events: e.data || [], participant_points: pt.data || [] })
         ready.current = true
-        for (const source of ['quiz', 'uploads', 'board']) dirtyPrivate.current.add(source)
+        for (const source of ['quiz', 'uploads', 'audio', 'board']) dirtyPrivate.current.add(source)
       } catch (error) {
         if (current()) { cache.current.abort(); fullRefresh.current = true }
         throw error
@@ -86,7 +86,7 @@ export function useStandingsBroadcast(sessionId: string, presenceKey: string, gr
     // Private to the presenter, so they come back through the action rather
     // than the table. Without them the score would be lower than the roster's
     // for anyone who sat a quiz or handed in a photograph.
-    const actions: Record<string, string> = { quiz: 'get_session_custom_quiz_results', uploads: 'get_file_responses', board: 'get_session_board_posts' }
+    const actions: Record<string, string> = { quiz: 'get_session_custom_quiz_results', uploads: 'get_file_responses', audio: 'get_session_audio_scores', board: 'get_session_board_posts' }
     await Promise.allSettled([...dirtyPrivate.current].filter(source => (privateRetryAt.current.get(source) || 0) <= Date.now()).map(async source => {
       dirtyPrivate.current.delete(source)
       try {
@@ -97,6 +97,7 @@ export function useStandingsBroadcast(sessionId: string, presenceKey: string, gr
         if (!current()) return
         if (result.error || !result.data) throw result.error || new Error('Missing score source')
         if (source === 'quiz') privateData.current.quiz = result.data as SessionCustomQuizResults
+        if (source === 'audio') privateData.current.audio = (result.data.responses || []) as ParticipationAudio[]
         if (source === 'uploads') privateData.current.uploads = (result.data.responses || []) as FileResponse[]
         if (source === 'board') {
           cache.current.replace({ board_posts: result.data.posts || [] })
@@ -126,6 +127,7 @@ export function useStandingsBroadcast(sessionId: string, presenceKey: string, gr
       quizAttempts: quiz?.attempts || [],
       buzzerWins: buzzerWinsFrom(cache.current.rows<SessionEvent>('session_events')),
       uploadMarks: privateData.current.uploads,
+      audioMarks: privateData.current.audio,
       boardPosts: cache.current.rows<BoardPost>('board_posts'),
       // Null for the same reason the roster passes null: the class is running,
       // so the absence clock runs to now. The two have to agree.
@@ -170,8 +172,8 @@ export function useStandingsBroadcast(sessionId: string, presenceKey: string, gr
     cache.current = createRealtimeSnapshot()
     ready.current = false
     fullRefresh.current = true
-    privateData.current = { quiz: null, uploads: [] }
-    dirtyPrivate.current = new Set(['quiz', 'uploads', 'board'])
+    privateData.current = { quiz: null, uploads: [], audio: [] }
+    dirtyPrivate.current = new Set(['quiz', 'uploads', 'audio', 'board'])
     privateRetryAt.current = new Map()
     forceSend.current++
 
@@ -209,8 +211,10 @@ export function useStandingsBroadcast(sessionId: string, presenceKey: string, gr
 
     publishRef.current = () => { forceSend.current++; batch.request() }
     channel.on('broadcast', { event: 'score_sources_changed' }, message => {
-      if (message.payload?.source !== 'quiz') return
-      dirtyPrivate.current.add('quiz')
+      const source = message.payload?.source
+      if (source === 'hotspot') fullRefresh.current = true
+      else if (source === 'quiz' || source === 'audio') dirtyPrivate.current.add(source)
+      else return
       batch.request()
     })
     for (const table of ['participants', 'questions', 'answers', 'messages', 'session_events', 'participant_points', 'board_posts']) {
@@ -224,6 +228,7 @@ export function useStandingsBroadcast(sessionId: string, presenceKey: string, gr
           const type = cache.current.rows<Question>('questions').find(question => question.id === questionId)?.type
           if (type === 'custom_quiz') dirtyPrivate.current.add('quiz')
           if (type === 'drawing' || type === 'file_upload') dirtyPrivate.current.add('uploads')
+          if (type === 'pronunciation' || type === 'oral_response') dirtyPrivate.current.add('audio')
         }
         batch.request()
       })

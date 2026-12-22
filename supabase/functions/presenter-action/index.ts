@@ -8,7 +8,7 @@ import { analyzeFileResponse, isAnalyzableFile } from '../_shared/file-analysis.
 import { attachBoardUrls, BOARD_KINDS } from '../_shared/board.ts'
 import { getAdminClient, hashPresenterToken } from '../_shared/supabase.ts'
 import { isOwner, ownerKeyConfigured, ownerRefusalMessage } from '../_shared/owner.ts'
-import { notifyHandsLowered, notifyQuizScoreChanged } from '../_shared/classroom-sync.ts'
+import { notifyHandsLowered, notifyHotspotScored, notifyQuizScoreChanged, notifyScoreSourceChanged } from '../_shared/classroom-sync.ts'
 
 declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void }
 
@@ -1109,7 +1109,7 @@ Deno.serve(async (req) => {
       // are about the pieces, and for a sliced ordering the original gives it
       // away. A board asks because a topic is often just a question in words,
       // with nothing on screen worth sending.
-      const shareScreenshot = ['ordering', 'matching', 'board'].includes(type)
+      const shareScreenshot = ['ordering', 'matching', 'board', 'multiple_choice', 'poll'].includes(type)
         ? Boolean(input.shareScreenshot)
         : true
       // A 討論板 is the dispatch screen with replies switched on, so it is the
@@ -1507,7 +1507,7 @@ Deno.serve(async (req) => {
       if (!validUuid(input.questionId) || !validUuid(input.responseId) || typeof score !== 'number' || !Number.isFinite(score) || score < 0 || score > 100) {
         return jsonResponse({ message: '請輸入 0 到 100 分。' }, 400)
       }
-      const { data: question, error: questionError } = await supabase.from('questions').select('type,audio_ai_grading')
+      const { data: question, error: questionError } = await supabase.from('questions').select('type,audio_ai_grading,answer_round')
         .eq('id', input.questionId).eq('session_id', sessionId).maybeSingle()
       if (questionError) throw questionError
       if (!question || !spokenTypes.has(question.type) || question.audio_ai_grading !== false) return jsonResponse({ message: '這題未設定為教師評分。' }, 409)
@@ -1518,8 +1518,24 @@ Deno.serve(async (req) => {
       if (!response) return jsonResponse({ message: '找不到錄音作答。' }, 404)
       const { error: syncError } = await supabase.from('answers').update({ answer_text: '[教師已評分]' })
         .eq('question_id', input.questionId).eq('participant_id', response.participant_id)
+        .eq('round', question.answer_round)
       if (syncError) throw syncError
+      notifyScoreSourceChanged(supabase, sessionId, 'audio')
       return jsonResponse({ score: Math.round(score) })
+    }
+
+    if (action === 'get_session_audio_scores') {
+      const responses = []
+      for (let offset = 0;; offset += 500) {
+        const { data, error } = await supabase.from('audio_responses')
+          .select('question_id, participant_id, submitted_at, score, analysis_status')
+          .eq('session_id', sessionId).eq('analysis_status', 'success').not('score', 'is', null)
+          .order('id').range(offset, offset + 499)
+        if (error) throw error
+        responses.push(...data)
+        if (data.length < 500) break
+      }
+      return jsonResponse({ responses })
     }
 
     if (action === 'get_recording_results') {
@@ -1578,7 +1594,9 @@ Deno.serve(async (req) => {
         target_session: sessionId, target_question: input.questionId, stage_id: input.stageId, area: areas[0],
       })
       if (error) throw error
-      return data ? jsonResponse({ confirmed: true }) : jsonResponse({ message: '這一題已達框選上限，或已使用舊版計分。' }, 409)
+      if (!data) return jsonResponse({ message: '這一題已達框選上限，或已使用舊版計分。' }, 409)
+      notifyHotspotScored(supabase, sessionId, input.questionId)
+      return jsonResponse({ confirmed: true })
     }
 
     if (['get_hotspot_result', 'preview_hotspot_score', 'confirm_hotspot_score'].includes(action)) {
@@ -1602,7 +1620,7 @@ Deno.serve(async (req) => {
         : { data: null, error: null }
       if (scoreError) throw scoreError
 
-      type ResponsePins = { participant_id: string; participant_name: string; answer_values: string[] | null; round: number; hotspot_score?: number | null }
+      type ResponsePins = { participant_id: string; participant_name: string; answer_values: string[] | null; round: number; hotspot_score?: number | null; device_number?: number }
       const showingDrafts = question.hotspot_live && question.status === 'active'
       const answers: ResponsePins[] = []
       for (let offset = 0;; offset += 500) {
@@ -1660,6 +1678,19 @@ Deno.serve(async (req) => {
           }
           if (grades.length < 500) break
         }
+      }
+      const { data: separated, error: separatedError } = await supabase.from('participants')
+        .select('id, name').eq('session_id', sessionId).eq('identity_separated', true).is('removed_at', null)
+        .order('joined_at').order('id')
+      if (separatedError) throw separatedError
+      const deviceCounts = new Map<string, number>()
+      const pinsByParticipant = new Map(answers.map(answer => [answer.participant_id, answer]))
+      for (const participant of separated || []) {
+        const name = participant.name.trim().toLowerCase()
+        const number = (deviceCounts.get(name) || 0) + 1
+        deviceCounts.set(name, number)
+        const answer = pinsByParticipant.get(participant.id)
+        if (answer) answer.device_number = number
       }
       const { data: shot, error: shotError } = question.screenshot_id
         ? await supabase.from('screenshots').select('public_url').eq('id', question.screenshot_id).maybeSingle()

@@ -12,6 +12,7 @@ type Props = {
   locale: ParticipantLocale
   question: Question
   screenshot: Screenshot | null
+  revealCorrectOnSuccess?: boolean
 }
 
 // What a student sees about a question after it has closed.
@@ -60,7 +61,7 @@ function Sequence({ label, values, display }: { label: string; values: string[];
   )
 }
 
-export function ParticipantAnswerReview({ answer, correctValues, locale, question, screenshot }: Props) {
+export function ParticipantAnswerReview({ answer, correctValues, locale, question, screenshot, revealCorrectOnSuccess = true }: Props) {
   const english = locale === 'en'
   const display = optionText(question, locale)
   const yours = english ? 'Your answer' : '你的答案'
@@ -146,16 +147,22 @@ export function ParticipantAnswerReview({ answer, correctValues, locale, questio
       ? display(answer.answer_value)
       : answer.answer_text || ''
   // 投票題 has no right answer, and saying so is better than an empty space.
-  const correct = ['poll', 'rating'].includes(question.type) ? [] : question.correct_answers || []
+  const correct = ['poll', 'rating'].includes(question.type) ? [] : question.correct_answers?.length
+    ? question.correct_answers : question.correct_answer ? [question.correct_answer] : []
+  const choice = question.type === 'multiple_choice' || question.type === 'true_false'
+  const choices = new Set(answer.answer_values?.length ? answer.answer_values : answer.answer_value ? [answer.answer_value] : [])
+  const verdict = choice
+    ? correct.length ? choices.size === new Set(correct).size && correct.every(option => choices.has(option)) : null
+    : answer.is_correct
 
   return (
     <div className="participant-review">
-      {answer.is_correct !== null && <Verdict correct={Boolean(answer.is_correct)} locale={locale} />}
+      {verdict !== null && <Verdict correct={verdict} locale={locale} />}
       <p className="participant-review-line">
         <span className="participant-review-label">{yours}</span>
         <strong>{given || (english ? '(blank)' : '（未填）')}</strong>
       </p>
-      {correct.length > 0 && (
+      {correct.length > 0 && (revealCorrectOnSuccess || verdict === false) && (
         <p className="participant-review-line">
           <span className="participant-review-label">{theAnswer}</span>
           <strong>{correct.map(display).join(english ? ', ' : '、')}</strong>
