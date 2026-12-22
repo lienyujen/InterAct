@@ -86,11 +86,19 @@ async function main() {
     answers: [20, 10, null].map((score, i) => ({ attempt_id: `attempt${i}`, item_id: 'item', score })) }
   const stats = quizItemStats(results, 'item')
   assert.equal(stats.correct, 1); assert.equal(stats.wrong.length, 1); assert.equal(stats.pending, 1); assert.equal(stats.missing, 1)
-  const quizModule = load('src/components/CustomQuizResult.tsx', { require: name => name.includes('quizItemStats') ? { quizItemStats } : name.includes('QuestionStopControl') || name.includes('questionTiming') ? {} : require(name) })
+  const surveyAnswer = load('src/lib/surveyAnswer.ts')
+  const quizModule = load('src/components/CustomQuizResult.tsx', { require: name => name.includes('quizItemStats') ? { quizItemStats } : name.includes('surveyAnswer') ? surveyAnswer : name.includes('QuestionStopControl') || name.includes('questionTiming') ? {} : require(name) })
   const html = renderToStaticMarkup(React.createElement(quizModule.QuizAnswerEditor, { results, draftAnswers: {}, busyItemId: '', showAnswers: false, onUpdateAnswer() {}, onDraftChange() {} }))
   assert(html.includes('匿名學員 2')); assert(!html.includes('PrivateName1')); assert(html.includes('答錯／未滿分'))
   const named = renderToStaticMarkup(React.createElement(quizModule.QuizAnswerEditor, { results, draftAnswers: {}, busyItemId: '', showAnswers: false, anonymousEnabled: false, onUpdateAnswer() {}, onDraftChange() {} }))
   assert(named.includes('PrivateName1'))
+  const survey = { ...results, quiz: { graded: false },
+    items: [{ ...results.items[0], survey_details: { matrix_rows: ['課程內容', '講師引導'] } }],
+    answers: [{ id: 'survey-answer', attempt_id: 'attempt0', item_id: 'item', score: null, answer_values: ['A', 'A'] }] }
+  const surveyMarkup = renderToStaticMarkup(React.createElement(quizModule.QuizAnswerEditor, { results: survey, draftAnswers: {}, busyItemId: '', showAnswers: false, onUpdateAnswer() {}, onDraftChange() {} }))
+  assert(surveyMarkup.includes('已填答 1 人'))
+  assert(surveyMarkup.includes('課程內容：A') && surveyMarkup.includes('講師引導：A'))
+  assert(!surveyMarkup.includes('答對') && !surveyMarkup.includes('待評'))
 
   await audioCase(null); await audioCase(30)
   // Exercise the actual privacy-scoped student endpoint with no network writes.
