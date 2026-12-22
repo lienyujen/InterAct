@@ -230,7 +230,7 @@ Deno.serve(async (req) => {
 
       if (action === 'get_custom_quiz') {
         if (question.title === '出題中，請稍候') return jsonResponse({ generating: true })
-        if (!quiz && question.title === '出題失敗，請重新派送') {
+        if (question.title === '出題失敗，請重新派送') {
           return jsonResponse({ message: 'AI 出題暫時失敗，請等待教師重新派送。' }, 503)
         }
         if (!quiz) return jsonResponse({ generating: true })
@@ -289,7 +289,7 @@ Deno.serve(async (req) => {
       if (!items?.length || submittedAnswers.length !== items.length) {
         return jsonResponse({ message: '請完成所有題目後再送出。' }, 400)
       }
-      const submittedByItem = new Map<string, { itemId: string; answerText?: string; answerValues?: string[] }>()
+      const submittedByItem = new Map<string, { answerText: string; answerValues: string[]; matrixValues: string[] }>()
       for (const raw of submittedAnswers) {
         if (!raw || typeof raw !== 'object') return jsonResponse({ message: '作答資料格式不正確。' }, 400)
         const answer = raw as Record<string, unknown>
@@ -299,21 +299,52 @@ Deno.serve(async (req) => {
         const answerValues = Array.isArray(answer.answerValues)
           ? [...new Set(answer.answerValues.filter((value): value is string => typeof value === 'string').map((value) => value.trim()).filter(Boolean))].slice(0, 30)
           : []
-        submittedByItem.set(itemId, { itemId, answerText, answerValues })
+        const matrixValues = Array.isArray(answer.matrixValues)
+          ? answer.matrixValues.slice(0, 31).map(value => typeof value === 'string' ? value.trim() : '')
+          : []
+        submittedByItem.set(itemId, { answerText, answerValues, matrixValues })
       }
+      const attemptId = crypto.randomUUID()
+      const responses: Array<{ attempt_id: string; item_id: string; answer_text: string | null; answer_values: string[] | null }> = []
       for (const item of items) {
         const submitted = submittedByItem.get(item.id)
         if (!submitted) return jsonResponse({ message: '作答題目不完整。' }, 400)
-        if (item.type === 'multiple_choice') {
-          if (!submitted.answerValues?.length || (!item.allow_multiple && submitted.answerValues.length !== 1) || submitted.answerValues.some((value) => !item.options.includes(value))) {
-            return jsonResponse({ message: `第 ${item.position} 題的選項不正確。` }, 400)
+        const surveyDetails = quiz.graded === false ? item.survey_details : null
+        const matrixRows: string[] = surveyDetails?.matrix_rows || []
+        const choice = item.type === 'multiple_choice'
+        const values = matrixRows.length ? submitted.matrixValues : submitted.answerValues
+        const answered = choice ? values.some(Boolean) : Boolean(submitted.answerText)
+        if (!answered && surveyDetails?.required === false) continue
+        if (!answered) return jsonResponse({ message: `請完成第 ${item.position} 題。` }, 400)
+        if (choice) {
+          const correctCount = matrixRows.length ? values.length === matrixRows.length : item.allow_multiple || values.length === 1
+          if (!correctCount || values.some(value => !item.options.includes(value))) {
+            return jsonResponse({ message: `請完成第 ${item.position} 題的有效選項。` }, 400)
           }
-        } else if (!submitted.answerText) {
-          return jsonResponse({ message: `請完成第 ${item.position} 題。` }, 400)
         }
+        const requiresExplanation = surveyDetails?.other_option && values.includes(surveyDetails.other_option)
+        if (requiresExplanation && !submitted.answerText) {
+          return jsonResponse({ message: `請說明第 ${item.position} 題選擇的「其他」。` }, 400)
+        }
+        responses.push({
+          attempt_id: attemptId,
+          item_id: item.id,
+          answer_text: !choice || requiresExplanation ? submitted.answerText : null,
+          answer_values: choice ? values : null,
+        })
       }
 
-      const attemptId = crypto.randomUUID()
+      if (quiz.graded === false) {
+        const { data: attempt, error } = await supabase.rpc('submit_classroom_survey', {
+          target_session: sessionId, target_question: questionId, target_quiz: quiz.id,
+          actor: participantId, participant_display_name: participant.name, attempt_id: attemptId, responses,
+        })
+        if (error?.code === '23505') return jsonResponse({ message: '這份問卷已經送出，不能修改答案。' }, 409)
+        if (error?.code === 'P0001') return jsonResponse({ message: error.message }, 409)
+        if (error) throw error
+        return jsonResponse({ attempt })
+      }
+
       const { data: attempt, error: attemptError } = await supabase.from('quiz_attempts').insert({
         id: attemptId,
         session_id: sessionId,
@@ -321,7 +352,7 @@ Deno.serve(async (req) => {
         quiz_id: quiz.id,
         participant_id: participantId,
         participant_name: participant.name,
-        status: quiz.graded === false ? 'graded' : 'grading',
+        status: 'grading',
         max_score: quiz.total_points,
       }).select('*').single()
       if (attemptError) {
@@ -329,30 +360,22 @@ Deno.serve(async (req) => {
         throw attemptError
       }
       try {
-        const { error: answerError } = await supabase.from('quiz_item_answers').insert(items.map((item) => {
-          const submitted = submittedByItem.get(item.id)!
-          return {
-            attempt_id: attemptId,
-            item_id: item.id,
-            answer_text: item.type === 'multiple_choice' ? null : submitted.answerText,
-            answer_values: item.type === 'multiple_choice' ? submitted.answerValues : null,
-          }
-        }))
-        if (answerError) throw answerError
+        if (responses.length) {
+          const { error: answerError } = await supabase.from('quiz_item_answers').insert(responses)
+          if (answerError) throw answerError
+        }
         const { error: placeholderError } = await supabase.from('answers').insert({
           session_id: sessionId,
           question_id: questionId,
           participant_id: participantId,
           participant_name: participant.name,
-          answer_text: quiz.graded === false ? '[問卷已送出]' : '[自訂測驗評分中]',
+          answer_text: '[自訂測驗評分中]',
         })
         if (placeholderError) throw placeholderError
       } catch (error) {
         await supabase.from('quiz_attempts').delete().eq('id', attemptId)
         throw error
       }
-
-      if (quiz.graded === false) return jsonResponse({ attempt })
 
       if (items.every((item) => item.type === 'multiple_choice')) {
         await gradeCustomQuizAttempt(attemptId)

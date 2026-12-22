@@ -205,6 +205,7 @@ Deno.serve(async (req) => {
     const assessedAnswers = answers.filter((answer) => answer.is_correct !== null)
     const correctAnswers = assessedAnswers.filter((answer) => answer.is_correct)
     const submittedQuizAttempts = quizAttempts || []
+    const quizQuestionIds = new Set((quizzes || []).map(quiz => quiz.question_id))
     const scoredQuizItemAnswers = (quizItemAnswers || []).filter((answer) => typeof answer.score === 'number')
     const quizItemPoints = new Map((quizItems || []).map((item) => [item.id, Number(item.points) || 0]))
     const correctQuizItemAnswers = scoredQuizItemAnswers.filter((answer) => Number(answer.score) >= (quizItemPoints.get(answer.item_id) || 0))
@@ -220,7 +221,7 @@ Deno.serve(async (req) => {
         .map((post) => `${post.question_id}:${post.participant_id}`),
     ).size
     const averageResponseRate = participants.length && interactiveQuestions.length
-      ? roundPercent(((answers.length + submittedQuizAttempts.length + boardParticipations) / (participants.length * interactiveQuestions.length)) * 100)
+      ? roundPercent(((answers.filter(answer => !quizQuestionIds.has(answer.question_id)).length + submittedQuizAttempts.length + boardParticipations) / (participants.length * interactiveQuestions.length)) * 100)
       : 0
 
     const analysisByQuestion = new Map(questionAnalyses.map((item) => [item.question_id, item.output_json]))
@@ -254,6 +255,7 @@ Deno.serve(async (req) => {
             prompt_text: item.prompt_text,
             options: item.options,
             points: item.points,
+            matrix_rows: item.survey_details?.matrix_rows || undefined,
             accepted_answers: key?.accepted_answers || [],
             rubric: key?.rubric || '',
           }

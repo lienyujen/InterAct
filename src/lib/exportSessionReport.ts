@@ -4,6 +4,7 @@ import { badgeText, buzzerWinsFrom, participationRows } from './participation'
 import { matchRoster } from './classRoster'
 import { ratingStats } from './rating'
 import { writtenGradeLabels } from './writtenGrades'
+import { surveyAnswerLines } from './surveyAnswer'
 
 // A sliced 排序題 answers with image URLs. A spreadsheet column of storage paths
 // is unreadable and enormous; the count and the fact it was ordered is the part
@@ -371,6 +372,27 @@ export async function exportSessionReport(data: SessionReportData, analysis: Ses
   const analysisMap = questionAnalysisMap(data)
   const screenshotMap = new Map(data.screenshots.map((screenshot) => [screenshot.id, screenshot.public_url]))
   const quizByQuestion = new Map(data.customQuizResults.quizzes.map((quiz) => [quiz.question_id, quiz]))
+  const surveys = data.customQuizResults.quizzes.filter(quiz => quiz.graded === false)
+  if (surveys.length) {
+    const sheet = workbook.addWorksheet('問卷填答')
+    sheet.columns = [
+      { header: '問卷名稱', key: 'title', width: 46 },
+      { header: '應填人數', key: 'expected', width: 14 },
+      { header: '已填人數', key: 'submitted', width: 14 },
+      { header: '填答率', key: 'rate', width: 12 },
+    ]
+    for (const quiz of surveys) {
+      const question = data.questions.find(item => item.id === quiz.question_id)
+      const recipients = question?.target_participant_ids
+      const expected = recipients?.length ?? data.participants.length
+      const submitted = new Set(data.customQuizResults.attempts
+        .filter(attempt => attempt.quiz_id === quiz.id && (!recipients || recipients.includes(attempt.participant_id)))
+        .map(attempt => attempt.participant_id)).size
+      sheet.addRow({ title: quiz.title, expected, submitted, rate: expected ? submitted / expected : '' })
+    }
+    sheet.getColumn('rate').numFmt = '0.0%'
+    styleTableSheet(sheet)
+  }
   const quizKeyByItem = new Map(data.customQuizResults.keys.map((key) => [key.item_id, key]))
   const questions = workbook.addWorksheet('題目')
   questions.columns = [
@@ -404,8 +426,10 @@ export async function exportSessionReport(data: SessionReportData, analysis: Ses
     if (quiz) {
       const quizAttempts = data.customQuizResults.attempts.filter(attempt => attempt.quiz_id === quiz.id && (!recipients || recipients.includes(attempt.participant_id)))
       const quizItems = data.customQuizResults.items.filter((item) => item.quiz_id === quiz.id)
+      const attemptIds = new Set(quizAttempts.map(attempt => attempt.id))
+      const survey = quiz.graded === false
       for (const item of quizItems) {
-        const itemAnswers = data.customQuizResults.answers.filter((answer) => answer.item_id === item.id)
+        const itemAnswers = data.customQuizResults.answers.filter(answer => answer.item_id === item.id && attemptIds.has(answer.attempt_id))
         const scored = itemAnswers.filter((answer) => typeof answer.score === 'number')
         const correct = scored.filter((answer) => Number(answer.score) >= Number(item.points))
         const key = quizKeyByItem.get(item.id)
@@ -413,13 +437,13 @@ export async function exportSessionReport(data: SessionReportData, analysis: Ses
           number: `${index + 1}-${item.position}`,
           repeatRoot: question.repeat_root_id || question.id,
           repeatNumber: question.repeat_number || 1,
-          type: `自訂測驗／${quizItemTypeLabels[item.type]}`,
+          type: survey ? (item.survey_details?.matrix_rows.length ? '問卷／矩陣題' : `問卷／${quizItemTypeLabels[item.type]}`) : `自訂測驗／${quizItemTypeLabels[item.type]}`,
           title: item.prompt_text,
           status: question.status,
           options: item.options.join('\n'),
           correctAnswer: key?.accepted_answers.join('、') || key?.rubric || '',
           answerCount: itemAnswers.length,
-          responseRate: recipientCount ? quizAttempts.length / recipientCount : 0,
+          responseRate: recipientCount ? (survey ? itemAnswers.length : quizAttempts.length) / recipientCount : 0,
           correctRate: scored.length ? correct.length / scored.length : '',
           analysis: questionAnalysis?.response_analysis.understanding_summary || '',
           misconceptions: questionAnalysis?.response_analysis.misconceptions.join('\n') || '',
@@ -480,6 +504,7 @@ export async function exportSessionReport(data: SessionReportData, analysis: Ses
   ]
   for (const answer of data.answers) {
     const question = questionById.get(answer.question_id)
+    if (quizByQuestion.get(answer.question_id)?.graded === false) continue
     const grade = writtenGradeByAnswer.get(answer.id)
     answers.addRow({
       questionNumber: questionNumber.get(answer.question_id) || '',
@@ -499,15 +524,17 @@ export async function exportSessionReport(data: SessionReportData, analysis: Ses
     const attempt = quizAttemptById.get(answer.attempt_id)
     const item = quizItemById.get(answer.item_id)
     if (!attempt || !item) continue
+    const survey = quizByQuestion.get(attempt.question_id)?.graded === false || attempt.max_score === 0
+    const matrixAnswer = surveyAnswerLines(item, answer).join('\n')
     const itemPoints = Number(item.points) || 0
     const score = typeof answer.score === 'number' ? answer.score : null
     answers.addRow({
       questionNumber: `${questionNumber.get(attempt.question_id) || ''}-${item.position}`,
-      questionType: `自訂測驗／${quizItemTypeLabels[item.type]}`,
+      questionType: survey ? (item.survey_details?.matrix_rows.length ? '問卷／矩陣題' : `問卷／${quizItemTypeLabels[item.type]}`) : `自訂測驗／${quizItemTypeLabels[item.type]}`,
       participantName: attempt.participant_name,
-      answerValue: sequenceText(answer.answer_values),
+      answerValue: matrixAnswer || sequenceText(answer.answer_values),
       answerText: answer.answer_text || '',
-      correctness: attempt.max_score === 0 ? '不計分' : score === null ? '評分中' : score >= itemPoints ? '正確／滿分' : score > 0 ? '部分得分' : '錯誤／零分',
+      correctness: survey ? '不計分' : score === null ? '評分中' : score >= itemPoints ? '正確／滿分' : score > 0 ? '部分得分' : '錯誤／零分',
       score: score === null ? '' : `${score}/${itemPoints}`,
       feedback: answer.feedback?.zh_tw || answer.feedback?.en || '',
       submittedAt: formatDate(answer.created_at),

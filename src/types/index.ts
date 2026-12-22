@@ -416,6 +416,7 @@ export type SessionAnalysis = {
 
 export type Quiz = {
   graded?: boolean
+  survey_description?: string | null
   id: string
   session_id: string
   question_id: string
@@ -429,6 +430,7 @@ export type Quiz = {
 
 export type QuizItem = {
   allow_multiple?: boolean
+  survey_details?: { required: boolean; section: string; matrix_rows: string[]; other_option?: string | null } | null
   id: string
   quiz_id: string
   position: number

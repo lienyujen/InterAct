@@ -1,3 +1,4 @@
+import { surveyAnswerLines } from '../lib/surveyAnswer'
 import { PronunciationFeedback } from './PronunciationFeedback'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { CheckCircle2, ChevronDown, ChevronUp, Clock3, History, Mic2 } from 'lucide-react'
@@ -139,7 +140,7 @@ export function ParticipantQuestionHistory({
                         {quiz.items.map((item, itemIndex) => {
                           const response = quiz.answers.find((entry) => entry.item_id === item.id)
                           const prompt = locale === 'en' ? item.translations?.en?.prompt_text || item.prompt_text : item.prompt_text
-                          const submitted = response?.answer_values?.join(', ') || response?.answer_text || ''
+                          const submitted = response ? [surveyAnswerLines(item, response).join('\n') || response.answer_values?.join(', '), response.answer_text].filter(Boolean).join('\n') : ''
                           const feedback = locale === 'en' ? response?.feedback?.en || response?.feedback?.zh_tw : response?.feedback?.zh_tw
                           // Sent only once the quiz has closed; empty while it is open.
                           const accepted = quiz.keys?.find((key) => key.item_id === item.id)?.accepted_answers || []
@@ -153,7 +154,7 @@ export function ParticipantQuestionHistory({
                               {scored !== null && <Verdict correct={scored >= item.points} locale={locale} />}
                               <p className="participant-review-line">
                                 <span className="participant-review-label">{english ? 'Your answer' : '你的答案'}</span>
-                                <strong>{submitted || (english ? '(blank)' : '（未作答）')}</strong>
+                                <strong className="survey-description">{submitted || (english ? '(blank)' : '（未作答）')}</strong>
                               </p>
                               {accepted.length > 0 && (
                                 <p className="participant-review-line">

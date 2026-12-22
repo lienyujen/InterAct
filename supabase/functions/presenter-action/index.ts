@@ -887,6 +887,7 @@ Deno.serve(async (req) => {
             requested_count: requestedCount,
             requested_type: requestedType,
             graded: sourceMode !== 'survey',
+            ...(sourceMode === 'survey' ? { survey_description: generated.description } : {}),
             total_points: Math.round(generated.items.reduce((sum, item) => sum + item.points, 0) * 100) / 100,
           })
           if (quizError) throw quizError
@@ -899,17 +900,20 @@ Deno.serve(async (req) => {
             prompt_text: item.prompt_text,
             options: item.options,
             allow_multiple: item.allow_multiple,
+            ...(item.survey_details ? { survey_details: item.survey_details } : {}),
             points: item.points,
             translations: item.translations,
           })))
           if (itemError) throw itemError
 
-          const { error: keyError } = await supabase.from('quiz_item_keys').insert(generated.items.map((item) => ({
-            item_id: item.id,
-            accepted_answers: item.accepted_answers,
-            rubric: item.rubric,
-          })))
-          if (keyError) throw keyError
+          if (sourceMode !== 'survey') {
+            const { error: keyError } = await supabase.from('quiz_item_keys').insert(generated.items.map((item) => ({
+              item_id: item.id,
+              accepted_answers: item.accepted_answers,
+              rubric: item.rubric,
+            })))
+            if (keyError) throw keyError
+          }
 
           const { error: questionUpdateError } = await supabase.from('questions').update({
             title: generated.title,
@@ -922,6 +926,7 @@ Deno.serve(async (req) => {
           const detail = errorDetail(error, 'AI quiz generation failed.')
           console.error('custom quiz generation failed', detail)
           await Promise.all([
+            supabase.from('quizzes').delete().eq('id', quizId),
             fromSharedFile ? Promise.resolve() : supabase.from('screenshots').update({
               ai_status: 'failed',
               screen_summary: { error: detail.slice(0, 500) },

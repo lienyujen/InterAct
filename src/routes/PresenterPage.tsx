@@ -207,7 +207,9 @@ export function PresenterPage() {
   const pending = submissionProgress?.questionId === currentAssignmentId ? pendingAssignment(submissionProgress)
     : currentAssignment && !['send_screen','board','camera_poll'].includes(currentAssignment.type)
       ? { pending: [], total: 0, closed: currentAssignment.status !== 'active', questionId: currentAssignment.id } : null
-  const submission = pending && currentAssignmentStatus === 'active' ? { ...pending, error: submissionError || !submissionProgress, pending: pending.pending.map(id => {
+  const quizProgress = currentAssignmentType === 'custom_quiz'
+  const submission = pending && (currentAssignmentStatus === 'active' || quizProgress) ? {
+    ...pending, showSubmitted: quizProgress, error: submissionError || !submissionProgress, pending: pending.pending.map(id => {
     const index = participants.findIndex(p => p.id === id)
     return { id, label: session?.anonymous_enabled ? (index < 0 ? '匿名學員' : `匿名學員 ${index + 1}`) : participants[index]?.name || '學員', online: onlineParticipantIds.includes(id) }
   }) } : null

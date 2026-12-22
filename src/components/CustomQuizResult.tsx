@@ -5,6 +5,7 @@ import type { PresenterQuizResults, Question } from '../types'
 import { QuestionStopControl } from './QuestionStopControl'
 import { formatSeconds, presenterDeadline, useSecondsLeft } from '../lib/questionTiming'
 import { quizItemStats } from '../lib/quizItemStats'
+import { surveyAnswerLines } from '../lib/surveyAnswer'
 
 type Props = {
   anonymousEnabled: boolean
@@ -49,7 +50,7 @@ export function QuizAnswerEditor({ showAnswers, busyItemId, draftAnswers, result
               <strong>{item.prompt_text}</strong>
               {!survey && <small>{item.points} 分</small>}
             </div>
-            <p className="muted">已交 {stats.submitted} 人{!survey && <> · 答對 {stats.correct} 人 · 答錯／未滿分 {stats.wrong.length} 人 · 待評 {stats.pending} 人 · 未作答 {stats.missing} 人</>}</p>
+            <p className="muted">{survey ? `已填答 ${responses.size} 人` : `已交 ${stats.submitted} 人`}{!survey && <> · 答對 {stats.correct} 人 · 答錯／未滿分 {stats.wrong.length} 人 · 待評 {stats.pending} 人 · 未作答 {stats.missing} 人</>}</p>
             {stats.wrong.length > 0 && <details><summary>查看本題需補強學員（{stats.wrong.length} 人）</summary><ul>{stats.wrong.map(student =>
               <li key={student.id}>{anonymousEnabled ? student.anonymousName : student.name}</li>)}</ul></details>}
             {responses.size > 0 && (
@@ -60,7 +61,10 @@ export function QuizAnswerEditor({ showAnswers, busyItemId, draftAnswers, result
                   if (!response) return null
                   return <li key={attempt.id}>
                     <strong>{anonymousEnabled ? '匿名學員 ' + (index + 1) : attempt.participant_name}</strong>
-                    <div>{response.answer_values?.join('、') || response.answer_text}</div>
+                    <div className="survey-description">{[
+                      surveyAnswerLines(item, response).join('\n') || response.answer_values?.join('、'),
+                      response.answer_text,
+                    ].filter(Boolean).join('\n')}</div>
                     {!survey && response.score !== null && <small>{response.score}/{item.points} 分</small>}
                   </li>
                 })}</ul>
@@ -136,6 +140,9 @@ export function CustomQuizResult({ anonymousEnabled, question, results, onlineCo
   if (!results) {
     return <section className="panel result-panel"><p className="muted">正在載入自訂測驗...</p></section>
   }
+  if (question.title === '出題失敗，請重新派送') {
+    return <section className="panel result-panel"><p className="error">AI 出題失敗。請從檔案選單重新派送。</p></section>
+  }
   if (!results.quiz) {
     return <section className="panel result-panel"><p className="muted">AI 正在出題中，請稍候...</p></section>
   }
@@ -181,7 +188,7 @@ export function CustomQuizResult({ anonymousEnabled, question, results, onlineCo
       <div className="result-heading">
         <div><p className="eyebrow"><BrainCircuit size={17} />{survey ? '問卷／課後回饋' : '自訂測驗'}</p><h2>{results.quiz.title || question.title}</h2></div>
         <div className="custom-quiz-heading-actions">
-          <span>{results.attempts.length}/{onlineCount} 人作答</span>
+          <span>{survey ? `已填答 ${results.attempts.length} 人` : `${results.attempts.length}/${onlineCount} 人作答`}</span>
           <QuestionStopControl
             busy={Boolean(busyItemId)}
             isCurrentQuestion={isCurrentQuestion}

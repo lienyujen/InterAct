@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import { CheckCircle2, Clock3, RefreshCw, Send } from 'lucide-react'
 import type { ParticipantLocale } from '../lib/participantI18n'
 import { answerDeadline, formatSeconds, useSecondsLeft } from '../lib/questionTiming'
 import type { ParticipantQuizData, Question } from '../types'
 
-export type QuizSubmission = Array<{ itemId: string; answerText?: string; answerValues?: string[] }>
+export type QuizSubmission = Array<{ itemId: string; answerText?: string; answerValues?: string[]; matrixValues?: string[] }>
 
 type Props = {
   data: ParticipantQuizData
@@ -19,6 +19,7 @@ type Props = {
 export function ParticipantCustomQuiz({ data, question, busy, locale, onRetry, onSubmit }: Props) {
   const [textAnswers, setTextAnswers] = useState<Record<string, string>>({})
   const [choiceAnswers, setChoiceAnswers] = useState<Record<string, string[]>>({})
+  const [matrixAnswers, setMatrixAnswers] = useState<Record<string, string[]>>({})
   const seconds = useSecondsLeft(question.status === 'active' ? answerDeadline(question) : null)
   const closed = question.status !== 'active' || seconds === 0
   const english = locale === 'en'
@@ -28,18 +29,31 @@ export function ParticipantCustomQuiz({ data, question, busy, locale, onRetry, o
   useEffect(() => {
     setTextAnswers({})
     setChoiceAnswers({})
+    setMatrixAnswers({})
   }, [data.quiz.id])
 
-  const complete = useMemo(() => data.items.every((item) => item.type === 'multiple_choice'
-    ? Boolean(choiceAnswers[item.id]?.length)
-    : Boolean(textAnswers[item.id]?.trim())), [choiceAnswers, data.items, textAnswers])
+  const complete = useMemo(() => data.items.every(item => {
+    const details = survey ? item.survey_details : null
+    const rows = details?.matrix_rows || []
+    if (rows.length) {
+      const selections = matrixAnswers[item.id] || []
+      if (details?.required === false && !selections.some(Boolean)) return true
+      return rows.every((_, index) => Boolean(selections[index]))
+    }
+    if (details?.other_option && choiceAnswers[item.id]?.includes(details.other_option) && !textAnswers[item.id]?.trim()) return false
+    return details?.required === false || (item.type === 'multiple_choice'
+      ? Boolean(choiceAnswers[item.id]?.length)
+      : Boolean(textAnswers[item.id]?.trim()))
+  }), [choiceAnswers, data.items, matrixAnswers, survey, textAnswers])
 
   async function submit(event: FormEvent) {
     event.preventDefault()
     if (!complete || busy || closed) return
-    await onSubmit(data.items.map((item) => item.type === 'multiple_choice'
-      ? { itemId: item.id, answerValues: choiceAnswers[item.id] }
-      : { itemId: item.id, answerText: textAnswers[item.id].trim() }))
+    await onSubmit(data.items.map(item => {
+      if (survey && item.survey_details?.matrix_rows.length) return { itemId: item.id, matrixValues: matrixAnswers[item.id] }
+      if (item.type === 'multiple_choice') return { itemId: item.id, answerValues: choiceAnswers[item.id], answerText: textAnswers[item.id] }
+      return { itemId: item.id, answerText: (textAnswers[item.id] || '').trim() }
+    }))
   }
 
   if (data.attempt) {
@@ -80,7 +94,8 @@ export function ParticipantCustomQuiz({ data, question, busy, locale, onRetry, o
   return (
     <section className="panel participant-question participant-custom-quiz">
       <h2>{data.quiz.title}</h2>
-      <p className="muted">{survey ? (english ? 'Please submit your responses once.' : '請完成題目後送出回覆。') : usesAiGrading
+      {survey && data.quiz.survey_description && <p className="survey-description">{data.quiz.survey_description}</p>}
+      <p className="muted">{survey ? (english ? 'Answer the required questions and submit once.' : '完成必填題後送出回覆。') : usesAiGrading
         ? (english ? 'Answer every question, then submit once. AI will grade written answers and provide feedback.' : '請完成所有題目後一次送出；填充與簡答題會由 AI 評分並提供回饋。')
         : (english ? 'Answer every question, then submit once. Multiple-choice questions are scored immediately from the answer key without AI.' : '請完成所有題目後一次送出；選擇題會直接依答案計分，不會呼叫 AI 評分。')}</p>
       {closed ? <p className="muted">{english ? 'Answering is closed.' : '已停止作答。'}</p> : seconds !== null && <p className="answer-countdown">{english ? 'Time left' : '剩餘'} {formatSeconds(seconds, locale)}</p>}
@@ -88,10 +103,44 @@ export function ParticipantCustomQuiz({ data, question, busy, locale, onRetry, o
         {data.items.map((item, index) => {
           const translation = english ? item.translations?.en : undefined
           const options = translation?.options?.length === item.options.length ? translation.options : item.options
+          const details = survey ? item.survey_details : null
+          const rows = details?.matrix_rows || []
           return (
-            <fieldset disabled={closed} className="custom-quiz-item" key={item.id}>
-              <legend><span>{index + 1}</span>{translation?.prompt_text || item.prompt_text}{!survey && <small>{item.points} {english ? 'pts' : '分'}</small>}</legend>
-              {item.type === 'multiple_choice' ? (
+            <Fragment key={item.id}>
+              {details?.section && <h3 className="survey-section">{details.section}</h3>}
+              <fieldset disabled={closed} className="custom-quiz-item">
+              <legend>
+                {(!survey || !/^Q\s*\d+/i.test(item.prompt_text)) && <span>{index + 1}</span>}
+                {translation?.prompt_text || item.prompt_text}
+                {survey ? <small>{details?.required === false ? (english ? 'Optional' : '選填') : (english ? 'Required' : '必填')}</small>
+                  : <small>{item.points} {english ? 'pts' : '分'}</small>}
+              </legend>
+              {rows.length > 0 ? (
+                <div className="survey-matrix">
+                  <table>
+                    <thead><tr><td />{options.map(option => <th scope="col" key={option}>{option}</th>)}</tr></thead>
+                    <tbody>{rows.map((row, rowIndex) => (
+                      <tr key={row}>
+                        <th scope="row">{row}</th>
+                        {item.options.map((option, optionIndex) => (
+                          <td key={option}>
+                            <label>
+                              <input type="radio" name={item.id + '-' + rowIndex}
+                                aria-label={row + ' · ' + options[optionIndex]}
+                                checked={matrixAnswers[item.id]?.[rowIndex] === option}
+                                onChange={() => setMatrixAnswers(current => {
+                                  const selections = [...(current[item.id] || Array<string>(rows.length).fill(''))]
+                                  selections[rowIndex] = option
+                                  return { ...current, [item.id]: selections }
+                                })} />
+                            </label>
+                          </td>
+                        ))}
+                      </tr>
+                    ))}</tbody>
+                  </table>
+                </div>
+              ) : item.type === 'multiple_choice' ? (
                 <div className="quiz-choice-list">
                   {item.options.map((option, optionIndex) => {
                     const selected = choiceAnswers[item.id] || []
@@ -110,13 +159,21 @@ export function ParticipantCustomQuiz({ data, question, busy, locale, onRetry, o
                       </label>
                     )
                   })}
+                  {details?.other_option && choiceAnswers[item.id]?.includes(details.other_option) && (
+                    <label>
+                      <span>{english ? 'Please specify' : '請說明'}</span>
+                      <input value={textAnswers[item.id] || ''} maxLength={4000}
+                        onChange={event => setTextAnswers(current => ({ ...current, [item.id]: event.target.value }))} />
+                    </label>
+                  )}
                 </div>
               ) : item.type === 'fill_blank' ? (
                 <input value={textAnswers[item.id] || ''} onChange={(event) => setTextAnswers((current) => ({ ...current, [item.id]: event.target.value }))} placeholder={english ? 'Enter your answer' : '請輸入答案'} />
               ) : (
                 <textarea maxLength={4000} value={textAnswers[item.id] || ''} onChange={(event) => setTextAnswers((current) => ({ ...current, [item.id]: event.target.value }))} placeholder={english ? 'Write your answer' : '請輸入簡答內容'} />
               )}
-            </fieldset>
+              </fieldset>
+            </Fragment>
           )
         })}
         <button disabled={!complete || busy || closed} type="submit"><Send size={18} />{busy ? (english ? 'Submitting…' : '送出中…') : (english ? 'Submit answers' : '送出答案')}</button>

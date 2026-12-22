@@ -43,6 +43,33 @@ const quizGenerationSchema = {
   required: ['title', 'items'],
 }
 
+const surveyGenerationSchema = {
+  type: 'object',
+  properties: {
+    title: { type: 'string' },
+    description: { type: 'string' },
+    items: {
+      type: 'array',
+      minItems: 1,
+      maxItems: 100,
+      items: {
+        type: 'object',
+        properties: {
+          type: { type: 'string', enum: ['multiple_choice', 'fill_blank', 'short_answer'] },
+          prompt_text: { type: 'string' },
+          options: { type: 'array', items: { type: 'string' } },
+          matrix_rows: { type: 'array', items: { type: 'string' } },
+          allow_multiple: { type: 'boolean' },
+          required: { type: 'boolean' },
+          section: { type: 'string' },
+        },
+        required: ['type', 'prompt_text', 'options', 'matrix_rows', 'allow_multiple', 'required', 'section'],
+      },
+    },
+  },
+  required: ['title', 'description', 'items'],
+}
+
 const gradingSchema = {
   type: 'object',
   additionalProperties: false,
@@ -115,7 +142,7 @@ function retryDelay(attempt: number) {
 }
 
 function retryableStatus(status: number) {
-  return status === 408 || status === 429 || status >= 500
+  return status === 404 || status === 408 || status === 429 || status >= 500
 }
 
 async function requestQuizGeneration(
@@ -164,7 +191,7 @@ export async function generateCustomQuiz(input: {
   const [model, fallbackModel] = geminiModels('realtime')
   if (!apiKey) throw new Error('GEMINI_API_KEY is not configured.')
 
-  const imageResponse = await fetch(input.sourceUrl)
+  const imageResponse = await fetch(input.sourceUrl, { signal: AbortSignal.timeout(12_000) })
   if (!imageResponse.ok) throw new Error(`Could not download the quiz source (${imageResponse.status}).`)
   const mimeType = imageResponse.headers.get('content-type') || 'image/png'
   const sourcePart = /^text\//i.test(mimeType)
@@ -191,12 +218,13 @@ export async function generateCustomQuiz(input: {
   const sourceInstruction = exam
     ? '逐題轉錄整份原測驗（最多 100 題），照錄原文、原語言、題號、題序與選項順序，保留作答說明、題組共用材料和表格文字。不得省略、改寫或另出題。選擇題使用原有選項，依原題指示決定 allow_multiple。配分欄 points 優先使用每題明載的分數（包括由大題的明載總分及題數可確定的配分）。未標明的題目依比重補配分；若全卷沒有配分，依難度與作答量配置全卷共 100 分。正解與解析只可填入 accepted_answers 或 rubric。若有題目必須看到圖形才能作答、內容無法辨識，或者題數超過上限，回傳空 items。'
     : survey
-      ? '依教師方向製成問卷或課後回饋（最多 100 題）。若來源已有問卷題目，保留原文、題序和選項，否則從文件建立適當的回饋問題。不要建立答案、評分標準或配分，accepted_answers 給空陣列、rubric 給空字串、points 給 0。多選題把 allow_multiple 設為 true。'
+      ? '依教師要求製作不計分問卷。來源已有問卷時，依原順序逐題照錄題號、題幹、選項及單選、複選、必填或選填設定，表格中的簡答題亦須收錄。矩陣題只輸出為一題，type 為 multiple_choice，列名放 matrix_rows，欄選項放 options，每列單選。其他題的 matrix_rows 置空。section 只在該段第一題填入原段名。description 只填原卷的受訪者填答說明。排除內部審閱頁、設計目的、分析備註及管理資訊，只收錄受訪者看得到的問題。原稿沒有問卷時，依方向設計回饋問題。使用來源語言，不翻譯。'
       : languageInstruction + countInstruction + typeInstruction + '選擇題須有 2 至 6 個互不重複的選項且為單選。'
   const requestPayload = {
     systemInstruction: {
       parts: [{
-        text: `你是 InterAct 的測驗設計助理。請根據教師提供的教材和出題方向準備課堂活動。${sourceInstruction} translation_en 一律提供忠實自然的英文版本。評分模式的選擇題 accepted_answers 只列出正確選項原文，填充題提供可接受答案，簡答題提供參考答案與評分準則。`,
+        text: survey ? sourceInstruction
+          : `你是 InterAct 的測驗設計助理。請根據教師提供的教材和出題方向準備課堂活動。${sourceInstruction} translation_en 一律提供忠實自然的英文版本。評分模式的選擇題 accepted_answers 只列出正確選項原文，填充題提供可接受答案，簡答題提供參考答案與評分準則。`,
       }],
     },
     contents: [{
@@ -214,16 +242,16 @@ export async function generateCustomQuiz(input: {
     // different, restricted schema dialect and rejects JSON Schema keywords.
     const generationConfig = {
       thinkingConfig: geminiThinkingConfig('realtime'),
-      responseFormat: { text: { mimeType: 'APPLICATION_JSON', schema: quizGenerationSchema } },
+      responseFormat: { text: { mimeType: 'APPLICATION_JSON', schema: survey ? surveyGenerationSchema : quizGenerationSchema } },
     }
     return JSON.stringify({ ...requestPayload, generationConfig })
   }
 
   const body = requestBodyForModel()
-  let result = await requestQuizGeneration(apiKey, model, body, 1, 12_000)
+  let result = await requestQuizGeneration(apiKey, model, body, 1, survey ? 55_000 : 12_000)
   if (!result.response && fallbackModel && fallbackModel !== model && (result.failureStatus === null || retryableStatus(result.failureStatus))) {
     console.warn(`Gemini quiz generation unavailable on ${model}; retrying with ${fallbackModel}.`)
-    result = await requestQuizGeneration(apiKey, fallbackModel, body, 1, 18_000)
+    result = await requestQuizGeneration(apiKey, fallbackModel, body, 1, survey ? 55_000 : 18_000)
   }
   if (!result.response) {
     const status = result.failureStatus ? ` (${result.failureStatus})` : ''
@@ -233,7 +261,7 @@ export async function generateCustomQuiz(input: {
   const response = result.response
   const outputText = extractGeminiText(await response.json())
   if (!outputText) throw new Error('Gemini returned no quiz.')
-  const output = JSON.parse(outputText) as { title?: unknown; items?: unknown }
+  const output = JSON.parse(outputText) as { title?: unknown; description?: unknown; items?: unknown }
   if (!Array.isArray(output.items)) throw new Error('AI returned an invalid quiz item list.')
   const limit = exam || survey ? 100 : 10
   if (output.items.length < 1 || output.items.length > limit) throw new Error('來源無法完整轉成可作答的題目，或超過可派送題數。')
@@ -252,7 +280,8 @@ export async function generateCustomQuiz(input: {
     if (exam && type === 'multiple_choice' && (!Array.isArray(item.options) || item.options.length !== options.length)) {
       throw new Error(`第 ${index + 1} 題的選項無法完整保留。`)
     }
-    const allowMultiple = (exam || survey) && item.allow_multiple === true
+    const matrixRows = survey && type === 'multiple_choice' ? cleanStrings(item.matrix_rows, 30) : []
+    const allowMultiple = !matrixRows.length && (exam || survey) && item.allow_multiple === true
     const acceptedAnswers = survey ? [] : cleanStrings(item.accepted_answers, 30)
     if (type === 'multiple_choice') {
       if (options.length < 2) throw new Error(`Item ${index + 1} needs at least two options.`)
@@ -280,6 +309,12 @@ export async function generateCustomQuiz(input: {
       options: type === 'multiple_choice' ? shownOptions : [],
       points,
       allow_multiple: allowMultiple,
+      survey_details: survey ? {
+        required: item.required !== false,
+        section: typeof item.section === 'string' ? item.section.trim().slice(0, 500) : '',
+        matrix_rows: matrixRows,
+        other_option: options.find(option => /^(?:其他|other)\s*[（(](?:請說明|請填寫|please specify|specify)[）)]/i.test(option)) || null,
+      } : null,
       translations: {
         en: {
           prompt_text: translatedPrompt || promptText,
@@ -294,7 +329,8 @@ export async function generateCustomQuiz(input: {
   return {
     title: typeof output.title === 'string' && output.title.trim()
       ? output.title.trim().slice(0, 200)
-      : requestedLanguage === 'English' ? 'AI Custom Quiz' : 'AI 自訂測驗',
+      : survey ? '課後回饋問卷' : requestedLanguage === 'English' ? 'AI Custom Quiz' : 'AI 自訂測驗',
+    description: survey && typeof output.description === 'string' ? output.description.trim().slice(0, 5000) : null,
     items,
   }
 }

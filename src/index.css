@@ -7562,3 +7562,12 @@ label.group-dispatch-option { display: inline-flex; align-items: center; gap: .4
 
 .roster-group-award { width: 6rem; margin-left: auto; }
 .roster-device-link { display: inline-flex; padding: .2rem; background: transparent; color: inherit; border: 0; }
+
+.survey-description { white-space: pre-line; }
+.survey-section { margin-block: 0 0.5rem; }
+.survey-matrix { overflow-x: auto; }
+.survey-matrix table { width: 100%; border-collapse: collapse; }
+.survey-matrix th, .survey-matrix td { padding: 0.4rem; border: 1px solid var(--border); text-align: center; }
+.survey-matrix th[scope="row"] { text-align: left; }
+.survey-matrix td label { display: grid; min-height: 32px; place-items: center; cursor: pointer; }
+.survey-matrix input[type="radio"] { width: 1rem; height: 1rem; min-height: 0; margin: 0; padding: 0; }
