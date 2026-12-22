@@ -7559,3 +7559,6 @@ label.group-dispatch-option { display: inline-flex; align-items: center; gap: .4
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
 }
+
+.roster-group-award { width: 6rem; margin-left: auto; }
+.roster-device-link { display: inline-flex; padding: .2rem; background: transparent; color: inherit; border: 0; }

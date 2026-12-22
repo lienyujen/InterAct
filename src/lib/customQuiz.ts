@@ -1,9 +1,13 @@
 import type { QuizRequestedType } from '../types'
 
+export type QuizSourceMode = 'generate' | 'exam' | 'survey'
+
 export type CustomQuizSettings = {
+  sourceMode?: QuizSourceMode
   requestedCount: number | null
   requestedType: QuizRequestedType
   direction: string
+  answerSeconds?: number | null
 }
 
 // The count control carries 'auto' as a sentinel; the server wants null for it.

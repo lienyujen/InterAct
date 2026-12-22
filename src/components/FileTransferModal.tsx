@@ -3,18 +3,22 @@ import type { GroupDispatchRoster } from './GroupDispatchPicker'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { DragEvent } from 'react'
-import { Download, FileUp, FolderUp, LoaderCircle, Send, Sparkles, Square, Trash2, Upload, X } from 'lucide-react'
+import { Download, Maximize2, FileUp, FolderUp, LoaderCircle, Send, Sparkles, Square, Trash2, Upload, X } from 'lucide-react'
 import { downloadHref } from '../lib/fileLinks'
 import { isAnalyzableFile, quizSettingsFrom } from '../lib/customQuiz'
+import { TimingRow } from './TimingRow'
+import { ANSWER_PRESETS } from '../lib/questionTiming'
 import { CustomQuizFields } from './CustomQuizFields'
-import type { CustomQuizSettings } from '../lib/customQuiz'
+import type { CustomQuizSettings, QuizSourceMode } from '../lib/customQuiz'
 import type { FileResponse, Question, QuizRequestedType, SharedFile } from '../types'
 
 type Tab = 'share' | 'collect'
 
 type Props = {
   busy: boolean
+  anonymousEnabled: boolean
   sharedFiles: SharedFile[]
+  onSetSharedFileDownload: (fileId: string, downloadable: boolean) => Promise<void>
   collectQuestion: Question | null
   fileResponses: FileResponse[]
   fileBusyId: string
@@ -26,6 +30,8 @@ type Props = {
   onStopCollect: () => Promise<void>
   onRefreshResponses: () => Promise<void>
   onAnalyzeResponse: (responseId: string) => Promise<void>
+  onGradeUploads: (questionId: string) => Promise<void>
+  gradingUploads: boolean
   onCreateFileQuiz: (fileId: string, settings: CustomQuizSettings, targetParticipantIds?: string[]) => Promise<void>
 }
 
@@ -56,7 +62,9 @@ const verdictLabels: Record<string, string> = {
 
 export function FileTransferModal({
   busy,
+  anonymousEnabled,
   sharedFiles,
+  onSetSharedFileDownload,
   collectQuestion,
   fileResponses,
   fileBusyId,
@@ -68,6 +76,8 @@ export function FileTransferModal({
   onStopCollect,
   onRefreshResponses,
   onAnalyzeResponse,
+  onGradeUploads,
+  gradingUploads,
   onCreateFileQuiz,
 }: Props) {
   const [tab, setTab] = useState<Tab>('share')
@@ -79,8 +89,10 @@ export function FileTransferModal({
   const inputRef = useRef<HTMLInputElement>(null)
   const [quizFile, setQuizFile] = useState<SharedFile | null>(null)
   const [quizCount, setQuizCount] = useState('auto')
+  const [quizMode, setQuizMode] = useState<QuizSourceMode>('generate')
   const [quizType, setQuizType] = useState<QuizRequestedType>('random')
   const [quizDirection, setQuizDirection] = useState('')
+  const [quizSeconds, setQuizSeconds] = useState<number | null>(null)
 
   const [collectionTargets, setCollectionTargets] = useState<string[]>()
   const [quizTargets, setQuizTargets] = useState<string[]>()
@@ -181,6 +193,13 @@ export function FileTransferModal({
                 {sharedFiles.map((file) => (
                   <li key={file.id}>
                     <div className="file-list-meta">
+                      <label>
+                        <input type="checkbox" checked={file.downloadable === true} disabled={busy}
+                          onChange={event => {
+                            const downloadable = event.target.checked
+                            void guard(() => onSetSharedFileDownload(file.id, downloadable))
+                          }} /> 可下載
+                      </label>
                       <strong>{file.name}</strong>
                       <span className="muted">{formatSize(file.file_size)}</span>
                     </div>
@@ -205,7 +224,7 @@ export function FileTransferModal({
                           className="ghost-button"
                           disabled={busy}
                           type="button"
-                          onClick={() => { setQuizFile(file); setQuizCount('auto'); setQuizType('random'); setQuizDirection('') }}
+                          onClick={() => { setQuizFile(file); setQuizMode('generate'); setQuizCount('auto'); setQuizType('random'); setQuizDirection(''); setQuizSeconds(null) }}
                         >
                           <Sparkles size={15} />自訂測驗
                         </button>
@@ -218,7 +237,8 @@ export function FileTransferModal({
           </div>
         ) : (
           <div className="file-transfer-body">
-            <p className="muted">派送後學生端會出現上傳按鈕，可傳文件與圖片，手機、平板還能直接拍照。每份都要按下 AI 批改才會送出，不會自動計費。</p>
+            {collectQuestion && <button type="button" disabled={gradingUploads || !!fileBusyId || !fileResponses.some(item => ['pending', 'failed'].includes(item.analysis_status))} onClick={() => void guard(() => onGradeUploads(collectQuestion.id))}>{gradingUploads ? '批改中…' : '一鍵批改未完成'}</button>}
+            <p className="muted">派送後學生端會出現上傳按鈕，可傳文件與圖片，手機、平板還能直接拍照。收到後可逐份或一鍵批改。</p>
             <label>
               題目（選填）
               <textarea
@@ -252,16 +272,20 @@ export function FileTransferModal({
                 <h3>學生回傳 <span>{fileResponses.length}</span></h3>
                 {fileResponses.length ? (
                   <ul className="file-list">
-                    {fileResponses.map((response) => (
+                    {fileResponses.map((response, index) => (
                       <li key={response.id}>
                         <div className="file-response-row">
-                          {isImage(response.mime_type, response.name) && response.file_url ? (
+                          {isImage(response.mime_type, response.name) && response.file_url && window.interactDesktop?.openSubmissionReview ? (
+                            <button className="file-response-thumb-button" type="button" aria-label="放大檢視作答" onClick={() => void window.interactDesktop?.openSubmissionReview(response.session_id, response.question_id, response.id)}>
+                              <img alt="學生作答" className="file-response-thumb" src={response.file_url} />
+                            </button>
+                          ) : isImage(response.mime_type, response.name) && response.file_url ? (
                             <a href={response.file_url} rel="noreferrer" target="_blank">
                               <img alt={response.name} className="file-response-thumb" src={response.file_url} />
                             </a>
                           ) : <span className="file-response-thumb is-placeholder"><FileUp size={18} /></span>}
                           <div className="file-list-meta">
-                            <strong>{response.participant_name}</strong>
+                            <strong>{anonymousEnabled ? '匿名作答 ' + (index + 1) : response.participant_name}</strong>
                             <span className="muted">{response.name} · {formatSize(response.file_size)}</span>
                             <span className="upload-verdict-line">
                               {response.analysis_json?.verdict && (
@@ -280,6 +304,7 @@ export function FileTransferModal({
                             </span>
                           </div>
                           <div className="file-list-actions">
+                            {response.file_url && window.interactDesktop?.openSubmissionReview && <button className="icon-button" type="button" aria-label="放大檢視檔案" onClick={() => void window.interactDesktop?.openSubmissionReview(response.session_id, response.question_id, response.id)}><Maximize2 size={16} /></button>}
                             {response.file_url && (
                               <a className="ghost-button" href={downloadHref(response.file_url, response.name)} rel="noreferrer" target="_blank">
                                 <Download size={15} />下載
@@ -287,7 +312,7 @@ export function FileTransferModal({
                             )}
                             {response.analysis_status !== 'unsupported' && (
                               <button
-                                disabled={busy || fileBusyId === response.id || response.analysis_status === 'analyzing'}
+                                disabled={busy || gradingUploads || !!fileBusyId || response.analysis_status === 'analyzing'}
                                 type="button"
                                 onClick={() => void guard(() => onAnalyzeResponse(response.id))}
                               >
@@ -345,28 +370,42 @@ export function FileTransferModal({
             onSubmit={(event) => {
               event.preventDefault()
               const direction = quizDirection.trim()
-              if (!direction || quizTargets?.length === 0) return
+              if ((quizMode === 'generate' && !direction) || quizTargets?.length === 0) return
               const file = quizFile
               setQuizFile(null)
-              void guard(() => onCreateFileQuiz(file.id, quizSettingsFrom(quizCount, quizType, direction), quizTargets))
+              void guard(() => onCreateFileQuiz(file.id, { ...quizSettingsFrom(quizMode === 'generate' ? quizCount : 'auto', quizMode === 'generate' ? quizType : 'random', direction), sourceMode: quizMode, answerSeconds: quizSeconds }, quizTargets))
             }}
           >
             <h2 id="file-quiz-title">自訂測驗</h2>
             <p className="muted">以「{quizFile.name}」為教材出題，派送後學生端會立刻看到題目。</p>
             <GroupDispatchPicker roster={groupRoster} onChange={setQuizTargets} />
-            <CustomQuizFields
+            <label>
+              派送方式
+              <select value={quizMode} onChange={event => setQuizMode(event.target.value as QuizSourceMode)}>
+                <option value="generate">依教材產生測驗</option>
+                <option value="exam">照原卷出題</option>
+                <option value="survey">不計分問卷或課後回饋</option>
+              </select>
+            </label>
+            {quizMode === 'generate' ? <CustomQuizFields
               count={quizCount}
               direction={quizDirection}
               quizType={quizType}
               onCountChange={setQuizCount}
               onDirectionChange={setQuizDirection}
               onTypeChange={setQuizType}
-            />
+            /> : (
+              <label>
+                出題方向（選填）
+                <textarea value={quizDirection} onChange={event => setQuizDirection(event.target.value)} maxLength={2000} />
+              </label>
+            )}
+            <TimingRow label="作答時間" offLabel="不限時" presets={ANSWER_PRESETS} value={quizSeconds} onChange={setQuizSeconds} />
             <div className="modal-actions">
               <button className="ghost-button" type="button" onClick={() => setQuizFile(null)}>
                 <X size={17} />取消
               </button>
-              <button disabled={busy || !quizDirection.trim() || quizTargets?.length === 0} type="submit">
+              <button disabled={busy || (quizMode === 'generate' && !quizDirection.trim()) || quizTargets?.length === 0} type="submit">
                 <Sparkles size={17} />AI 出題並派送
               </button>
             </div>

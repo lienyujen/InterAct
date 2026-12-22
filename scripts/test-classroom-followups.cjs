@@ -86,7 +86,7 @@ async function main() {
     answers: [20, 10, null].map((score, i) => ({ attempt_id: `attempt${i}`, item_id: 'item', score })) }
   const stats = quizItemStats(results, 'item')
   assert.equal(stats.correct, 1); assert.equal(stats.wrong.length, 1); assert.equal(stats.pending, 1); assert.equal(stats.missing, 1)
-  const quizModule = load('src/components/CustomQuizResult.tsx', { require: name => name.includes('quizItemStats') ? { quizItemStats } : name.includes('QuestionStopControl') ? {} : require(name) })
+  const quizModule = load('src/components/CustomQuizResult.tsx', { require: name => name.includes('quizItemStats') ? { quizItemStats } : name.includes('QuestionStopControl') || name.includes('questionTiming') ? {} : require(name) })
   const html = renderToStaticMarkup(React.createElement(quizModule.QuizAnswerEditor, { results, draftAnswers: {}, busyItemId: '', showAnswers: false, onUpdateAnswer() {}, onDraftChange() {} }))
   assert(html.includes('匿名學員 2')); assert(!html.includes('PrivateName1')); assert(html.includes('答錯／未滿分'))
   const named = renderToStaticMarkup(React.createElement(quizModule.QuizAnswerEditor, { results, draftAnswers: {}, busyItemId: '', showAnswers: false, anonymousEnabled: false, onUpdateAnswer() {}, onDraftChange() {} }))

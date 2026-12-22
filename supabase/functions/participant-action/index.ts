@@ -36,6 +36,14 @@ async function verifyParticipant(
 ) {
   if (!validUuid(sessionId) || !validUuid(participantId) || participantToken.length < 32) return null
   const tokenHash = await hashParticipantToken(participantToken)
+  const { data: device } = await supabase.from('participant_devices')
+    .select('participant_id, participants!inner(id, session_id, name, hand_raised_at, removed_at)')
+    .eq('session_id', sessionId).eq('participant_id', participantId).eq('token_hash', tokenHash).maybeSingle()
+  if (device?.participants) {
+    const participant = device.participants as unknown as { id: string; session_id: string; name: string; hand_raised_at: string | null; removed_at?: string | null }
+    return participant.removed_at ? null : participant
+  }
+
   const { data } = await supabase
     .from('participant_session_keys')
     .select('participant_id, participants!inner(id, session_id, name, hand_raised_at, removed_at)')
@@ -90,37 +98,48 @@ Deno.serve(async (req) => {
         })
       }
 
-      const { data: existing, error: existingError } = await supabase
-        .from('participants')
-        .select('*')
-        .eq('session_id', session.id)
-        .eq('device_id', deviceId)
-        .maybeSingle()
-      if (existingError) throw existingError
-
-      let participant = existing
-      if (!participant) {
-        const { data, error } = await supabase
-          .from('participants')
-          .insert({ session_id: session.id, name, device_id: deviceId })
-          .select('*')
-          .single()
-        if (error) throw error
-        participant = data
-      }
-
       const participantToken = `${crypto.randomUUID()}${crypto.randomUUID()}`.replaceAll('-', '')
-      const tokenHash = await hashParticipantToken(participantToken)
-      const { error: keyError } = await supabase
-        .from('participant_session_keys')
-        .upsert({ participant_id: participant.id, token_hash: tokenHash })
-      if (keyError) throw keyError
+      const { data: participant, error: joinError } = await supabase.rpc('join_classroom_device', {
+        target_session: session.id, display_name: name, device: deviceId,
+        credential: await hashParticipantToken(participantToken),
+      })
+      if (joinError) throw joinError
       return jsonResponse({ session, participant, participantToken })
     }
 
     const sessionId = typeof input.sessionId === 'string' ? input.sessionId : ''
     const participantId = typeof input.participantId === 'string' ? input.participantId : ''
     const participantToken = typeof input.participantToken === 'string' ? input.participantToken : ''
+
+    if (action === 'get_shared_file_download') {
+      if (!validUuid(sessionId) || !validUuid(input.fileId)) return jsonResponse({ message: '檔案資料不正確。' }, 400)
+      const { data: file, error } = await supabase.from('shared_files').select('storage_bucket, storage_path, name')
+        .eq('session_id', sessionId).eq('id', input.fileId).eq('downloadable', true).maybeSingle()
+      if (error) throw error
+      if (!file) return jsonResponse({ message: '目前無法下載這個檔案。' }, 404)
+      const { data, error: signError } = await supabase.storage.from(file.storage_bucket)
+        .createSignedUrl(file.storage_path, 60, { download: file.name })
+      if (signError) throw signError
+      return jsonResponse({ url: data.signedUrl })
+    }
+
+    let countUnfocused = true
+    if (['sync_device_identity', 'heartbeat'].includes(action) && validUuid(sessionId)
+      && validUuid(participantId) && participantToken.length >= 32) {
+      const { data: device, error } = await supabase.from('participant_devices')
+        .select('participant_id, device_id, participants!inner(removed_at, device_id)')
+        .eq('session_id', sessionId).eq('token_hash', await hashParticipantToken(participantToken))
+        .maybeSingle()
+      if (error) throw error
+      const owner = device?.participants as unknown as { device_id: string; removed_at: string | null } | null
+      if (device && owner && !owner.removed_at) {
+        if (typeof device.participant_id === 'string' && device.participant_id !== participantId) {
+          return jsonResponse({ replacementParticipantId: device.participant_id })
+        }
+        if (typeof device.device_id === 'string') countUnfocused = device.device_id === owner.device_id
+      }
+      if (action === 'sync_device_identity') return jsonResponse({ ok: true })
+    }
 
     if (action === 'get_hotspot_pins' || action === 'save_hotspot_pins') {
       const participant = await verifyParticipant(supabase, sessionId, participantId, participantToken)
@@ -172,7 +191,7 @@ Deno.serve(async (req) => {
       const focusStreak = Number.isFinite(streak) ? Math.min(Math.max(Math.round(streak), 0), 12 * 60 * 60_000) : 0
       const { error } = await supabase.rpc('bump_participant_presence', {
         target_id: participantId,
-        unfocused_delta: unfocused,
+        unfocused_delta: countUnfocused ? unfocused : 0,
         focus_streak: focusStreak,
       })
       if (error) throw error
@@ -201,7 +220,7 @@ Deno.serve(async (req) => {
       const questionId = typeof input.questionId === 'string' ? input.questionId : ''
       if (!validUuid(questionId)) return jsonResponse({ message: '測驗資料格式不正確。' }, 400)
       const { data: question, error: questionError } = await supabase.from('questions')
-        .select('id, session_id, status, type, title, target_participant_ids').eq('id', questionId).eq('session_id', sessionId).maybeSingle()
+        .select('id, session_id, status, type, title, target_participant_ids, started_at, answer_seconds').eq('id', questionId).eq('session_id', sessionId).maybeSingle()
       if (questionError) throw questionError
       if (!question || question.type !== 'custom_quiz') return jsonResponse({ message: '找不到自訂測驗。' }, 404)
       if (question.target_participant_ids && !question.target_participant_ids.includes(participantId)) return jsonResponse({ message: '這一題沒有派送給你。' }, 403)
@@ -210,6 +229,7 @@ Deno.serve(async (req) => {
       if (quizError) throw quizError
 
       if (action === 'get_custom_quiz') {
+        if (question.title === '出題中，請稍候') return jsonResponse({ generating: true })
         if (!quiz && question.title === '出題失敗，請重新派送') {
           return jsonResponse({ message: 'AI 出題暫時失敗，請等待教師重新派送。' }, 503)
         }
@@ -229,7 +249,7 @@ Deno.serve(async (req) => {
         // is told a score and not what they should have written has been
         // given a mark, not a lesson.
         let keys: unknown[] = []
-        if (question.status !== 'active' && (items || []).length) {
+        if (quiz.graded !== false && question.status !== 'active' && (items || []).length) {
           const { data } = await supabase.from('quiz_item_keys')
             .select('item_id, accepted_answers')
             .in('item_id', (items || []).map((item) => item.id))
@@ -238,13 +258,14 @@ Deno.serve(async (req) => {
         return jsonResponse({ quiz, items: items || [], attempt: attempt || null, answers, keys })
       }
 
-      if (!quiz) return jsonResponse({ message: '自訂測驗仍在出題中，請稍候。' }, 409)
+      if (!quiz || question.title === '出題中，請稍候') return jsonResponse({ message: '自訂測驗仍在出題中，請稍候。' }, 409)
 
       const { data: activeSession, error: sessionError } = await supabase.from('sessions')
         .select('status').eq('id', sessionId).maybeSingle()
       if (sessionError) throw sessionError
 
       if (action === 'retry_custom_quiz_grading') {
+        if (quiz.graded === false) return jsonResponse({ message: '這份問卷不計分。' }, 409)
         const { data: attempt, error: attemptError } = await supabase.from('quiz_attempts')
           .update({ status: 'grading', error_message: null, graded_at: null })
           .eq('quiz_id', quiz.id).eq('participant_id', participantId).eq('status', 'failed')
@@ -257,6 +278,9 @@ Deno.serve(async (req) => {
 
       if (activeSession?.status !== 'active' || question.status !== 'active') {
         return jsonResponse({ message: '測驗已停止作答。' }, 409)
+      }
+      if (question.answer_seconds && question.started_at && Date.now() > Date.parse(question.started_at) + (question.answer_seconds + 3) * 1000) {
+        return jsonResponse({ message: '作答時間已結束。' }, 409)
       }
       const submittedAnswers = Array.isArray(input.answers) ? input.answers : []
       const { data: items, error: itemError } = await supabase.from('quiz_items').select('*')
@@ -273,7 +297,7 @@ Deno.serve(async (req) => {
         if (!validUuid(itemId) || submittedByItem.has(itemId)) return jsonResponse({ message: '作答題號不正確。' }, 400)
         const answerText = typeof answer.answerText === 'string' ? answer.answerText.trim().slice(0, 4000) : ''
         const answerValues = Array.isArray(answer.answerValues)
-          ? [...new Set(answer.answerValues.filter((value): value is string => typeof value === 'string').map((value) => value.trim().slice(0, 500)).filter(Boolean))].slice(0, 6)
+          ? [...new Set(answer.answerValues.filter((value): value is string => typeof value === 'string').map((value) => value.trim()).filter(Boolean))].slice(0, 30)
           : []
         submittedByItem.set(itemId, { itemId, answerText, answerValues })
       }
@@ -281,7 +305,7 @@ Deno.serve(async (req) => {
         const submitted = submittedByItem.get(item.id)
         if (!submitted) return jsonResponse({ message: '作答題目不完整。' }, 400)
         if (item.type === 'multiple_choice') {
-          if (!submitted.answerValues?.length || submitted.answerValues.some((value) => !item.options.includes(value))) {
+          if (!submitted.answerValues?.length || (!item.allow_multiple && submitted.answerValues.length !== 1) || submitted.answerValues.some((value) => !item.options.includes(value))) {
             return jsonResponse({ message: `第 ${item.position} 題的選項不正確。` }, 400)
           }
         } else if (!submitted.answerText) {
@@ -297,7 +321,8 @@ Deno.serve(async (req) => {
         quiz_id: quiz.id,
         participant_id: participantId,
         participant_name: participant.name,
-        status: 'grading',
+        status: quiz.graded === false ? 'graded' : 'grading',
+        max_score: quiz.total_points,
       }).select('*').single()
       if (attemptError) {
         if (attemptError.code === '23505') return jsonResponse({ message: '這份測驗已經送出，不能修改答案。' }, 409)
@@ -319,13 +344,15 @@ Deno.serve(async (req) => {
           question_id: questionId,
           participant_id: participantId,
           participant_name: participant.name,
-          answer_text: '[自訂測驗評分中]',
+          answer_text: quiz.graded === false ? '[問卷已送出]' : '[自訂測驗評分中]',
         })
         if (placeholderError) throw placeholderError
       } catch (error) {
         await supabase.from('quiz_attempts').delete().eq('id', attemptId)
         throw error
       }
+
+      if (quiz.graded === false) return jsonResponse({ attempt })
 
       if (items.every((item) => item.type === 'multiple_choice')) {
         await gradeCustomQuizAttempt(attemptId)
@@ -747,7 +774,7 @@ Deno.serve(async (req) => {
 
       const { data: question, error: questionError } = await supabase
         .from('questions')
-        .select('id, session_id, screenshot_id, type, status, prompt_text, target_participant_ids')
+        .select('id, session_id, screenshot_id, type, status, prompt_text, target_participant_ids, audio_ai_grading')
         .eq('id', questionId)
         .eq('session_id', sessionId)
         .maybeSingle()
@@ -853,53 +880,56 @@ Deno.serve(async (req) => {
         throw answerError
       }
 
-      try {
-        const { data: screenshot, error: screenshotError } = await supabase
-          .from('screenshots')
-          .select('public_url')
-          .eq('id', question.screenshot_id)
-          .single()
-        if (screenshotError || !screenshot?.public_url) throw new Error('找不到錄音題目的截圖。')
-        const request = {
-          mode: question.type as 'pronunciation' | 'oral_response',
-          promptText: question.prompt_text,
-          screenshotUrl: screenshot.public_url,
-          audioBytes: new Uint8Array(await audioBlob.arrayBuffer()),
-          audioMimeType: 'audio/wav',
-        }
-        let analysis = null
-        let lastError: unknown = null
-        for (let attempt = 0; attempt < 2 && !analysis; attempt += 1) {
-          try {
-            analysis = await analyzeAudioResponse(request)
-          } catch (error) {
-            lastError = error
+      if (question.audio_ai_grading === false) return jsonResponse({ response })
+      EdgeRuntime.waitUntil((async () => {
+        try {
+          const { data: screenshot, error: screenshotError } = await supabase
+            .from('screenshots')
+            .select('public_url')
+            .eq('id', question.screenshot_id)
+            .single()
+          if (screenshotError || !screenshot?.public_url) throw new Error('找不到錄音題目的截圖。')
+          const request = {
+            mode: question.type as 'pronunciation' | 'oral_response',
+            promptText: question.prompt_text,
+            screenshotUrl: screenshot.public_url,
+            audioBytes: new Uint8Array(await audioBlob.arrayBuffer()),
+            audioMimeType: 'audio/wav',
           }
+          let analysis = null
+          let lastError: unknown = null
+          for (let attempt = 0; attempt < 2 && !analysis; attempt += 1) {
+            try {
+              analysis = await analyzeAudioResponse(request)
+            } catch (error) {
+              lastError = error
+            }
+          }
+          if (!analysis) throw lastError || new Error('Audio analysis failed.')
+          await supabase.from('audio_responses').update({
+            analysis_status: 'success',
+            detected_language: analysis.detected_language,
+            transcript: analysis.transcript,
+            score: analysis.score,
+            analysis_json: analysis,
+            analyzed_at: new Date().toISOString(),
+          }).eq('id', recordingId)
+          await supabase.from('answers').update({ answer_text: '[錄音分析完成]' })
+            .eq('question_id', questionId)
+            .eq('participant_id', participantId)
+        } catch (error) {
+          const detail = errorDetail(error, 'Audio analysis failed.')
+          console.error('audio analysis failed', detail)
+          await supabase.from('audio_responses').update({
+            analysis_status: 'failed',
+            error_message: detail.slice(0, 1000),
+            analyzed_at: new Date().toISOString(),
+          }).eq('id', recordingId)
+          await supabase.from('answers').update({ answer_text: '[錄音分析失敗]' })
+            .eq('question_id', questionId)
+            .eq('participant_id', participantId)
         }
-        if (!analysis) throw lastError || new Error('Audio analysis failed.')
-        await supabase.from('audio_responses').update({
-          analysis_status: 'success',
-          detected_language: analysis.detected_language,
-          transcript: analysis.transcript,
-          score: analysis.score,
-          analysis_json: analysis,
-          analyzed_at: new Date().toISOString(),
-        }).eq('id', recordingId)
-        await supabase.from('answers').update({ answer_text: '[錄音分析完成]' })
-          .eq('question_id', questionId)
-          .eq('participant_id', participantId)
-      } catch (error) {
-        const detail = errorDetail(error, 'Audio analysis failed.')
-        console.error('audio analysis failed', detail)
-        await supabase.from('audio_responses').update({
-          analysis_status: 'failed',
-          error_message: detail.slice(0, 1000),
-          analyzed_at: new Date().toISOString(),
-        }).eq('id', recordingId)
-        await supabase.from('answers').update({ answer_text: '[錄音分析失敗]' })
-          .eq('question_id', questionId)
-          .eq('participant_id', participantId)
-      }
+      })())
       return jsonResponse({ response })
     }
 

@@ -6,6 +6,8 @@
 // The Management API sends no CORS headers, so every call goes through the
 // Electron main process. That also means this only works in the desktop app.
 
+import type { BackendConfig } from './supabase'
+import { backendRevision, backendStatusSlug, backendUpdatePlan } from '../../supabase/functions/_shared/backend-revision'
 import { testBackendConfig } from './supabase'
 
 // Vite inlines these at build time, so the sources travel inside the app.
@@ -29,6 +31,7 @@ export const deployableFunctions = [
   'shorten-url',
   'openai-realtime-session',
   'gemini-caption-relay',
+  backendStatusSlug,
 ] as const
 
 export type DeployStep = {
@@ -135,6 +138,33 @@ export async function runSchema(ref: string, token: string) {
   await query(ref, token, schemaSql, '建立資料表失敗')
 }
 
+export async function readBackendRevision(config: BackendConfig) {
+  const bridge = window.interactDesktop?.readBackendRevision
+  if (!bridge) throw new Error('請使用 InterAct 桌面版檢查課堂功能。')
+  return bridge(config.ref, config.key)
+}
+
+export async function updateBackend(config: BackendConfig, token: string, onProgress: (completed: number, total: number) => void) {
+  const revision = await readBackendRevision(config)
+  if (revision >= backendRevision) return
+  const plan = backendUpdatePlan(revision)
+  const tasks = [
+    ...(plan.schema ? [() => runSchema(config.ref, token)] : []),
+    ...[...plan.functions, backendStatusSlug].map((slug) => () => deployFunction(config.ref, token, slug)),
+  ]
+  onProgress(0, tasks.length)
+  for (const [index, task] of tasks.entries()) {
+    await task()
+    onProgress(index + 1, tasks.length)
+  }
+  // A just-deployed worker can take a moment to replace the previous revision.
+  for (let attempt = 0; attempt < 4; attempt++) {
+    if (await readBackendRevision(config) >= backendRevision) return
+    await new Promise((resolve) => setTimeout(resolve, 1000))
+  }
+  throw new Error('更新已送出。請稍候，再檢查課堂功能是否已更新。')
+}
+
 // Confirms the project really has what the app needs. Without this a schema that
 // silently did nothing would only surface later as an unexplained failure the
 // first time someone tries to dispatch a screenshot.
@@ -148,7 +178,7 @@ export async function verifyBackend(ref: string, token: string) {
        array(select t.table_name::text from information_schema.tables t
           where t.table_schema = 'public' and t.table_type = 'BASE TABLE'
             and t.table_name in ('sessions','participants','presenter_session_keys',
-              'participant_session_keys','messages','screenshots','questions','answers',
+              'participant_session_keys','participant_devices','group_award_batches','messages','screenshots','questions','answers',
               'audio_responses','shared_files','file_responses','participant_points',
               'board_posts','board_reactions','question_keys','ai_summaries','exit_tickets',
               'shared_contents','quizzes','quiz_items','quiz_item_keys','quiz_attempts',
@@ -157,9 +187,9 @@ export async function verifyBackend(ref: string, token: string) {
               or exists (select 1 from unnest(array['SELECT','INSERT','UPDATE','DELETE']) p
                 where not has_table_privilege('service_role', format('public.%I', t.table_name), p)))) as missing_grants,
        (select count(*) from information_schema.tables
-          where table_schema = 'public' and table_name in ('sessions','questions','participants','shared_files','board_posts','board_reactions')) as tables,
+          where table_schema = 'public' and table_name in ('sessions','questions','participants','shared_files','board_posts','board_reactions','participant_devices','group_award_batches')) as tables,
        (select count(*) from storage.buckets
-          where id in ('interact-screenshots','interact-recordings','interact-files')) as buckets,
+          where id in ('interact-screenshots','interact-recordings','interact-files','interact-teacher-files')) as buckets,
        (select count(*) from information_schema.columns
           where table_schema = 'public'
             and (table_name, column_name) in (
@@ -172,7 +202,10 @@ export async function verifyBackend(ref: string, token: string) {
               ('questions','board_formats'),
               ('questions','target_participant_ids'),
               ('sessions','classroom_groups'),
-              ('sessions','classroom_group_revision')
+              ('sessions','classroom_group_revision'),
+              ('shared_files','downloadable'),
+              ('participants','device_count'),
+              ('quizzes','graded')
             )) as columns,
        -- The insert policy on board_posts calls these. If the policy was
        -- created but the functions were not, every card a student tries to
@@ -200,15 +233,15 @@ export async function verifyBackend(ref: string, token: string) {
   if (first.missing_grants.length) {
     throw new Error(`資料庫缺少後端存取權限（${first.missing_grants.join('、')}），請重新執行自動部署以補齊；不需要刪除專案或既有場次。`)
   }
-  if (Number(first.tables) < 6) throw new Error(`資料表未建立完整（找到 ${first.tables ?? 0}/6），請重新執行部署。`)
+  if (Number(first.tables) < 8) throw new Error(`資料表未建立完整（找到 ${first.tables ?? 0}/8），請重新執行部署。`)
   if (Number(first.routines) < 2) {
     throw new Error(`討論板的資料庫函式未建立（找到 ${first.routines ?? 0}/2），學生會無法貼文。請重新執行部署。`)
   }
-  if (Number(first.columns) < 10) {
-    throw new Error(`資料表缺少必要欄位（找到 ${first.columns ?? 0}/10）。這通常表示專案是用舊版建立的 —— 再按一次自動部署即可補齊。`)
+  if (Number(first.columns) < 13) {
+    throw new Error(`資料表缺少必要欄位（找到 ${first.columns ?? 0}/13）。這通常表示專案是用舊版建立的 —— 再按一次自動部署即可補齊。`)
   }
-  if (Number(first.buckets) < 3) {
-    throw new Error(`Storage bucket 未建立完整（找到 ${first.buckets ?? 0}/3）。請到 Supabase 後台 → Storage 手動建立 interact-screenshots（公開）、interact-files（公開）與 interact-recordings（非公開）。`)
+  if (Number(first.buckets) < 4) {
+    throw new Error(`Storage bucket 未建立完整（找到 ${first.buckets ?? 0}/4）。請重新執行部署，確認教師原始檔的 interact-teacher-files 為非公開。`)
   }
 }
 

@@ -19,7 +19,7 @@ async function main() {
   const analysis={score:0,summary:'已批改回饋',detected_language:'zh',strengths:['優點'],improvements:['建議'],transcript:'逐字稿',relevance:'相關',clarity:'清晰',completeness:'完整'}
   const response=()=>({id:'audio',participant_id:pid,question_id:qid,session_id:sid,analysis_status:status,analysis_json:status==='success'?analysis:null,score:status==='success'?0:null,error_message:'provider-private-error',storage_path:'private/path'})
   const admin={from(table){const query={select(){return this},eq(k,v){filters.push([table,k,v]);return this},async maybeSingle(){
-    return {data: table==='participant_session_keys' ? valid?{participants:{id:pid,session_id:sid,name:'Me'}}:null
+    return {data: table==='participant_devices' ? null : table==='participant_session_keys' ? valid?{participants:{id:pid,session_id:sid,name:'Me'}}:null
       : table==='questions'?{id:qid,session_id:sid,type:kind,status:'active'}:response()}
   }};return query},storage:{from:()=>({createSignedUrl:async()=>({data:null,error:{message:'playback signing failed'}})})}}
   vm.runInNewContext(compile(fs.readFileSync('supabase/functions/participant-action/index.ts','utf8')),{

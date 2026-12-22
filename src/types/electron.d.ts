@@ -14,10 +14,16 @@ declare global {
     appIconDataUrl: string | null
   }
 
+  interface InterActDesktopRelease { version: string; size: number; assetName: string }
+
   interface Window {
     interactDesktop?: {
       isDesktop: boolean
       platform: string
+      updateInfo?: { version: string; supported: boolean }
+      checkForUpdate?: () => Promise<InterActDesktopRelease | null>
+      installUpdate?: (version: string) => Promise<{ opened: boolean }>
+      readBackendRevision?: (ref: string, key: string) => Promise<number>
       getPortableBackendConfig?: () =>
         | { ok: true; path: string; hasFile: boolean; source: 'json' | 'env' | null; config: { ref: string; key: string; appUrl?: string } | null }
         | { ok: false; path: string; hasFile: true; message: string }
@@ -35,7 +41,7 @@ declare global {
       openCustomQuizReview: (sessionId: string, questionId: string) => Promise<void>
       openHotspotReview: (sessionId: string, questionId: string) => Promise<void>
       openBoardReview: (sessionId: string, questionId: string) => Promise<void>
-      openSubmissionReview: (sessionId: string, questionId: string) => Promise<void>
+      openSubmissionReview: (sessionId: string, questionId: string, responseId?: string) => Promise<void>
       openOrderingReview: (sessionId: string, questionId: string) => Promise<void>
       openCameraPoll: (sessionId: string) => Promise<void>
       minimize: () => Promise<void>

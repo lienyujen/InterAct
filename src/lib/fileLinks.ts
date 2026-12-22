@@ -14,5 +14,8 @@ export function publicFileUrl(storagePath: string) {
 // Storage keys are ASCII-only, so without this a file called 講義.pdf would be
 // saved as file.pdf. ?download makes Supabase send the real name back.
 export function downloadHref(url: string, name: string) {
-  return url ? `${url}?download=${encodeURIComponent(name)}` : ''
+  if (!url) return ''
+  const download = new URL(url, window.location.href)
+  download.searchParams.set('download', name)
+  return download.href
 }

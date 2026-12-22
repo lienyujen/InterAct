@@ -133,7 +133,9 @@ export function ParticipantQuestionHistory({
                       : (question.type === 'pronunciation' || question.type === 'oral_response') && audio === undefined ? null
                       : question.type === 'custom_quiz' ? (quiz?.attempt ? (
                       <div className="participant-history-quiz">
-                        <p><CheckCircle2 size={17} />{english ? 'Submitted score' : '作答分數'}：{quiz.attempt.total_score ?? '-'}/{quiz.attempt.max_score}</p>
+                        <p><CheckCircle2 size={17} />{quiz.quiz.graded === false
+                          ? (english ? 'Response submitted' : '已送出回覆')
+                          : (english ? 'Submitted score ' : '作答分數 ') + (quiz.attempt.total_score ?? '-') + '/' + quiz.attempt.max_score}</p>
                         {quiz.items.map((item, itemIndex) => {
                           const response = quiz.answers.find((entry) => entry.item_id === item.id)
                           const prompt = locale === 'en' ? item.translations?.en?.prompt_text || item.prompt_text : item.prompt_text

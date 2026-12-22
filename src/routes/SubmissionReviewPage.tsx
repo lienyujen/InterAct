@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ChevronLeft, ChevronRight, PencilLine, X } from 'lucide-react'
 import { FileTypeIcon } from '../components/FileTypeIcon'
 import { isImageFileName } from '../lib/fileKinds'
-import { useParams } from 'react-router-dom'
+import { useParams, useSearchParams } from 'react-router-dom'
 import { getPresenterToken } from '../lib/presenterAuth'
 import { requireSupabase } from '../lib/supabase'
 import type { FileResponse, Question } from '../types'
@@ -22,8 +22,12 @@ export function SubmissionReviewPage() {
   const { sessionId = '', questionId = '' } = useParams()
   const [question, setQuestion] = useState<Question | null>(null)
   const [responses, setResponses] = useState<FileResponse[]>([])
+  const [params] = useSearchParams()
+  const [sessionAnonymous, setSessionAnonymous] = useState(true)
   const [anonymous, setAnonymous] = useState(false)
-  const [at, setAt] = useState(0)
+  const [selected, setSelected] = useState<string | null>(null)
+  const selectedId = selected ?? params.get('response')
+  const hideNames = sessionAnonymous || anonymous
   const [error, setError] = useState('')
 
   const load = useCallback(async () => {
@@ -33,16 +37,18 @@ export function SubmissionReviewPage() {
       return
     }
     const supabase = requireSupabase()
-    const [{ data: questionRow }, { data, error: loadError }] = await Promise.all([
+    const [{ data: questionRow }, { data, error: loadError }, { data: session }] = await Promise.all([
       supabase.from('questions').select('*').eq('id', questionId).maybeSingle(),
       supabase.functions.invoke('presenter-action', {
         body: { action: 'get_file_responses', sessionId, presenterToken, questionId },
       }),
+      supabase.from('sessions').select('anonymous_enabled').eq('id', sessionId).maybeSingle(),
     ])
     if (loadError) {
       setError(data?.message || '無法載入這一題的作答。')
       return
     }
+    setSessionAnonymous(session?.anonymous_enabled ?? true)
     if (questionRow) setQuestion(questionRow as Question)
     setResponses((data?.responses || []) as FileResponse[])
     setError('')
@@ -53,8 +59,13 @@ export function SubmissionReviewPage() {
     // Students keep handing in while the window is open, and the teacher keeps
     // marking from the panel behind it; both should show up here.
     const timer = window.setInterval(() => void load(), 4000)
-    return () => window.clearInterval(timer)
-  }, [load])
+    const supabase = requireSupabase()
+    const channel = supabase.channel('submission-review:' + questionId)
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'sessions', filter: 'id=eq.' + sessionId }, ({ new: row }) => {
+        if (typeof row.anonymous_enabled === 'boolean') setSessionAnonymous(row.anonymous_enabled)
+      }).subscribe()
+    return () => { window.clearInterval(timer); void supabase.removeChannel(channel) }
+  }, [load, questionId, sessionId])
 
   // One entry per page, grouped so a student's own pages stay together and the
   // mark that covers them all travels with each one.
@@ -74,21 +85,21 @@ export function SubmissionReviewPage() {
         name: file.name,
         mimeType: file.mime_type,
         drawable: isImageFileName(file.name, file.mime_type),
-        owner: anonymous ? `匿名作答 ${index + 1}` : file.participant_name,
+        owner: hideNames ? `匿名作答 ${index + 1}` : file.participant_name,
         page: shown.length > 1 ? `第 ${page + 1} / ${shown.length} 頁` : '',
         status: marked.analysis_status,
         analysis: marked.analysis_json,
       }))
     })
-  }, [anonymous, responses])
+  }, [hideNames, responses])
 
   const total = pages.length
-  const index = total ? Math.min(at, total - 1) : 0
+  const index = Math.max(0, pages.findIndex(page => page.id === selectedId))
   const current = pages[index]
 
   const move = useCallback((delta: number) => {
-    setAt((now) => (total ? (now + delta + total) % total : 0))
-  }, [total])
+    if (total) setSelected(pages[(index + delta + total) % total].id)
+  }, [index, pages, total])
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -110,7 +121,7 @@ export function SubmissionReviewPage() {
           <h1>{question?.prompt_text || question?.title || '學生作答'}</h1>
         </div>
         <label className="show-answers-toggle">
-          <input checked={anonymous} type="checkbox" onChange={(event) => setAnonymous(event.target.checked)} />
+          <input checked={hideNames} disabled={sessionAnonymous} type="checkbox" onChange={(event) => setAnonymous(event.target.checked)} />
           匿名顯示
         </label>
         <button aria-label="關閉檢視視窗" className="icon-button" title="關閉" type="button" onClick={() => void window.interactDesktop?.close()}>
@@ -191,7 +202,7 @@ export function SubmissionReviewPage() {
               key={page.id}
               title={page.owner}
               type="button"
-              onClick={() => setAt(pageIndex)}
+              onClick={() => setSelected(page.id)}
             >
               {page.drawable
                 ? <img alt="" src={page.url} />

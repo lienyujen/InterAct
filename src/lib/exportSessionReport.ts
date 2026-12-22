@@ -507,7 +507,7 @@ export async function exportSessionReport(data: SessionReportData, analysis: Ses
       participantName: attempt.participant_name,
       answerValue: sequenceText(answer.answer_values),
       answerText: answer.answer_text || '',
-      correctness: score === null ? '評分中' : score >= itemPoints ? '正確／滿分' : score > 0 ? '部分得分' : '錯誤／零分',
+      correctness: attempt.max_score === 0 ? '不計分' : score === null ? '評分中' : score >= itemPoints ? '正確／滿分' : score > 0 ? '部分得分' : '錯誤／零分',
       score: score === null ? '' : `${score}/${itemPoints}`,
       feedback: answer.feedback?.zh_tw || answer.feedback?.en || '',
       submittedAt: formatDate(answer.created_at),
@@ -531,6 +531,7 @@ export async function exportSessionReport(data: SessionReportData, analysis: Ses
   ]
   const quizById = new Map(data.customQuizResults.quizzes.map((quiz) => [quiz.id, quiz]))
   for (const attempt of data.customQuizResults.attempts) {
+    if (attempt.max_score === 0) continue
     const quiz = quizById.get(attempt.quiz_id)
     quizScores.addRow({
       questionNumber: questionNumber.get(attempt.question_id) || '',

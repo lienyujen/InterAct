@@ -32,7 +32,7 @@ type Stroke = { id: number; tool: 'pen' | 'eraser'; color: string; width: number
 type Label = { id: number; tool: 'text'; color: string; size: number; at: Point; text: string; transform: Transform }
 type Picture = { id: number; tool: 'image'; image: HTMLCanvasElement; box: Box; transform: Transform }
 type Mark = Stroke | Label | Picture
-const COLORS = ['#18223a', '#d4584e', '#1463ff', '#288a62', '#c78b20']
+const COLORS = ['#18223a', '#d4584e', '#1463ff', '#288a62', '#c78b20', '#ffffff']
 const WIDTHS = [3, 7, 16]
 // Big enough that a finger-drawn line is not a staircase, small enough that a
 // class of thirty is not uploading megabytes each.

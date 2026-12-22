@@ -5,12 +5,10 @@ import type { Question, QuestionType } from '../types'
 // and the teacher who is deciding when to move on. The teacher has to see the
 // clock the class is watching, or they are making that call blind.
 
-// A screen that was only pushed out asks nothing. A quiz is paced by its own
-// attempt and an upload by the upload, so neither takes a wall clock — both
-// still honour stop and resume, which is what a teacher reaches for there.
+// AI-generated quizzes start the clock when generation finishes.
 const timedTypes = new Set<QuestionType>([
   'poll', 'rating', 'multiple_choice', 'true_false', 'short_answer', 'pronunciation', 'oral_response',
-  'hotspot', 'ordering', 'matching',
+  'hotspot', 'ordering', 'matching', 'custom_quiz',
 ])
 
 // Only a spoken answer has anything to prepare: the pause before speaking is

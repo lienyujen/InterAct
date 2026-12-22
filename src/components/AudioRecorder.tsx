@@ -170,7 +170,12 @@ export function AudioRecorder({ busy, question, response, onSubmit, locale = 'zh
     const analysis = locale === 'en' ? originalAnalysis?.translations?.en || originalAnalysis : originalAnalysis
     return (
       <div className="audio-response-card" aria-live="polite">
-        {response.analysis_status === 'success' && analysis ? (
+        {question.audio_ai_grading === false ? (
+          <><p className="muted">{response.score != null
+            ? (locale === 'en' ? 'Teacher score' : '教師評分') + ' ' + response.score + '/100'
+            : (locale === 'en' ? 'Submitted for teacher review.' : '錄音已送出，等待老師評分。')}</p>
+          {response.signed_url && <audio controls preload="metadata" src={response.signed_url} />}</>
+        ) : response.analysis_status === 'success' && analysis ? (
           <>
             <div className="audio-feedback-heading">
               <div>

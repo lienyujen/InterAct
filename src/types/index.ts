@@ -59,6 +59,8 @@ export type Participant = {
   session_id: string
   name: string
   device_id: string
+  device_count?: number
+  identity_separated?: boolean
   joined_at: string
   last_seen_at: string
   unfocused_ms?: number
@@ -210,6 +212,7 @@ export type SessionEvent = LotterySessionEvent | BuzzerSessionEvent
 
 export type Question = {
   written_grading?: boolean
+  audio_ai_grading?: boolean
   repeat_root_id?: string | null
   repeat_number?: number
   assignment_audience?: string[] | null
@@ -412,6 +415,7 @@ export type SessionAnalysis = {
 }
 
 export type Quiz = {
+  graded?: boolean
   id: string
   session_id: string
   question_id: string
@@ -424,6 +428,7 @@ export type Quiz = {
 }
 
 export type QuizItem = {
+  allow_multiple?: boolean
   id: string
   quiz_id: string
   position: number
@@ -556,6 +561,7 @@ export type SessionReportData = {
 }
 
 export interface SharedFile {
+  downloadable?: boolean
   id: string
   session_id: string
   name: string

@@ -13,7 +13,7 @@ type HotspotResult = {
   answers: Array<{ participant_id: string; participant_name: string; answer_values: string[] | null }>
   imageUrl: string | null
   anonymousEnabled?: boolean
-  scorecard?: { areas: HotspotArea[]; scores: Scores } | null
+  scorecard?: { areas: HotspotArea[]; scores: Scores; legacy?: boolean } | null
 }
 
 export function HotspotReview({ sessionId, questionId, anonymousEnabled, onClose }: {
@@ -27,15 +27,13 @@ export function HotspotReview({ sessionId, questionId, anonymousEnabled, onClose
   const [loadFailed, setLoadFailed] = useState(false)
   const [actionError, setActionError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [areas, setAreas] = useState<HotspotArea[]>([])
-  const [redraw, setRedraw] = useState<number | null>(null)
-  const [preview, setPreview] = useState<Scores | null>(null)
+  const [pending, setPending] = useState<{ id: string; area: HotspotArea } | null>(null)
 
-  const request = useCallback(async (action: string, requestedAreas?: HotspotArea[]) => {
+  const request = useCallback(async (action: string, requestedAreas?: HotspotArea[], stageId?: string) => {
     const presenterToken = getPresenterToken(sessionId)
     if (!presenterToken) throw new Error('找不到講者權限，請重新開啟檢視。')
     const { data, error } = await requireSupabase().functions.invoke('presenter-action', {
-      body: { action, sessionId, presenterToken, questionId, areas: requestedAreas },
+      body: { action, sessionId, presenterToken, questionId, areas: requestedAreas, stageId },
     })
     if (error) throw new Error(await edgeFunctionErrorMessage(error, '無法更新圖上點選。'))
     if (!data) throw new Error('無法更新圖上點選。')
@@ -86,29 +84,24 @@ export function HotspotReview({ sessionId, questionId, anonymousEnabled, onClose
   })))
   const locked = result?.question.status === 'stopped'
   const live = Boolean(result?.question.hotspot_live)
-  const limit = result?.question.max_pins || 1
+  const stageLimit = 10
   const saved = result?.scorecard
-  const visibleAreas = saved?.areas || areas
-  const scores = saved?.scores || preview
+  const visibleAreas = [...(saved?.areas || []), ...(pending ? [pending.area] : [])]
+  const scores = saved?.scores
   const hitsByStudent = new Map(scores?.map(row => [row.participant_id, row.hits]))
-  const editable = live && locked && !saved && !busy
+  const editable = live && !saved?.legacy && !busy && !pending && visibleAreas.length < stageLimit
 
-  function changeAreas(next: HotspotArea[], replace: number | null = null) {
-    setPreview(null)
-    setAreas(next)
-    setRedraw(replace)
-  }
-
-  async function run(action: 'stop_question' | 'preview_hotspot_score' | 'confirm_hotspot_score') {
+  async function run(stage?: { id: string; area: HotspotArea }) {
     setBusy(true)
     setActionError('')
+    if (stage) setPending(stage)
     try {
-      const data = await request(action, action === 'stop_question' ? undefined : areas)
-      if (action === 'preview_hotspot_score') setPreview(data.scores)
-      else refreshResult.current?.()
+      if (stage) await request('award_hotspot_stage', [stage.area], stage.id)
+      else await request('stop_question')
+      await load()
+      setPending(null)
     } catch (error) {
       setActionError(error instanceof Error ? error.message : '無法更新圖上點選。')
-      refreshResult.current?.()
     } finally {
       setBusy(false)
     }
@@ -134,18 +127,9 @@ export function HotspotReview({ sessionId, questionId, anonymousEnabled, onClose
         {actionError && <p role="alert" className="error">{actionError}</p>}
         {!result && !loadFailed && <p className="muted">正在載入截圖與作答…</p>}
         {result && <p className="muted">{`${live && !locked ? '即時作答' : '已作答'} ${answers.length} 人 · 共 ${pins.length} 個圖釘`}</p>}
-        {live && result?.question.status === 'active' && <button disabled={busy} type="button" onClick={() => void run('stop_question')}>鎖定圖釘</button>}
-        {live && locked && (
-          <>
-            <p>{saved ? '計分已確認' : `在圖上拖曳框出正解區域（${visibleAreas.length}/${limit}），每命中一區得 2 分，計入總分。`}</p>
-            {!saved && (
-              <>
-                <button disabled={busy || !areas.length || redraw !== null} type="button" onClick={() => void run('preview_hotspot_score')}>預覽計分</button>
-                {preview && <button disabled={busy} type="button" onClick={() => void run('confirm_hotspot_score')}>確認計分</button>}
-              </>
-            )}
-          </>
-        )}
+        {live && result?.question.status === 'active' && <button disabled={busy} type="button" onClick={() => void run()}>鎖定圖釘</button>}
+        {live && <p className="muted">{saved?.legacy ? '本題計分已確認。' : '拖曳框選即加分，每人每區 2 分。第二區起只計前次框選後新增的圖釘。'} {visibleAreas.length}/{stageLimit}</p>}
+        {pending && !busy && <button type="button" onClick={() => void run(pending)}>重試這次框選</button>}
       </div>
       {result && (
         <div className="hotspot-review-body">
@@ -156,9 +140,7 @@ export function HotspotReview({ sessionId, questionId, anonymousEnabled, onClose
                 imageUrl={result.imageUrl}
                 pins={pins}
                 areas={visibleAreas}
-                onDrawArea={editable && (areas.length < limit || redraw !== null) ? area => changeAreas(
-                  redraw === null ? [...areas, area] : areas.map((previous, index) => index === redraw ? area : previous),
-                ) : undefined}
+                onDrawArea={editable ? area => void run({ id: crypto.randomUUID(), area }) : undefined}
               />
             </div>
           ) : <p className="muted">找不到這一題的截圖。</p>}
@@ -169,17 +151,14 @@ export function HotspotReview({ sessionId, questionId, anonymousEnabled, onClose
                   {visibleAreas.map((_, index) => (
                     <li key={index}>
                       <span>{`區域 ${index + 1}`}</span>
-                      {!saved && <>
-                        <button aria-pressed={redraw === index} disabled={!editable} type="button" onClick={() => changeAreas(areas, redraw === index ? null : index)}>重畫</button>
-                        <button disabled={!editable} type="button" onClick={() => changeAreas(areas.filter((_, at) => at !== index))}>移除</button>
-                      </>}
+
                     </li>
                   ))}
                 </ol>
               )}
               {scores && <>
-                <h3>{saved ? '計分結果' : '預覽計分'}</h3>
-                <ul aria-label={saved ? '計分結果' : '預覽計分'}>
+                <h3>計分結果</h3>
+                <ul aria-label="計分結果">
                   {answers.map((answer, index) => (
                     <li key={answer.participant_id}>
                       <span>{hiddenNames ? `學員 ${index + 1}` : answer.participant_name}</span>

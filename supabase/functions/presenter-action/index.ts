@@ -1,7 +1,7 @@
 import { hotspotAreas, hotspotHits, type HotspotArea } from '../_shared/hotspot-scoring.ts'
 import { callAiJson, corsHeaders, jsonResponse, errorDetail, geminiThinkingConfig, requestGemini } from '../_shared/ai.ts'
 import { generateCustomQuiz } from '../_shared/custom-quiz.ts'
-import { generateImageRegions, generateMatchingPairs, generateOrderingItems, generateRatingPrompt } from '../_shared/question-items.ts'
+import { inferChoiceQuestion, generateImageRegions, generateMatchingPairs, generateOrderingItems, generateRatingPrompt } from '../_shared/question-items.ts'
 import { claimWrittenGradeRetry, gradeWrittenAnswer, writtenGradeColumns, writtenGradeStatus } from '../_shared/written-assessment.ts'
 import { RATING_OPTIONS } from '../_shared/rating.ts'
 import { analyzeFileResponse, isAnalyzableFile } from '../_shared/file-analysis.ts'
@@ -140,6 +140,13 @@ function storageSafeName(name: string) {
     .replace(/^[._-]+|[._-]+$/g, '')
     .slice(-60)
   return `${stem || 'file'}${ext ? `.${ext}` : ''}`
+}
+
+async function teacherFileUrl(supabase: ReturnType<typeof getAdminClient>, file: { storage_path: string; storage_bucket?: string }) {
+  if (file.storage_bucket !== 'interact-teacher-files') return supabase.storage.from('interact-files').getPublicUrl(file.storage_path).data.publicUrl
+  const { data, error } = await supabase.storage.from(file.storage_bucket).createSignedUrl(file.storage_path, 3600)
+  if (error) throw error
+  return data.signedUrl
 }
 
 function withFileUrl<T extends { storage_path?: string }>(row: T) {
@@ -538,9 +545,10 @@ Deno.serve(async (req) => {
       }
       const fileId = crypto.randomUUID()
       const storagePath = `sessions/${sessionId}/files/shared/${fileId}/${storageSafeName(fileName)}`
-      const { data, error } = await supabase.storage.from('interact-files').createSignedUploadUrl(storagePath)
+      const bucket = input.privateSource === true ? 'interact-teacher-files' : 'interact-files'
+      const { data, error } = await supabase.storage.from(bucket).createSignedUploadUrl(storagePath)
       if (error) throw error
-      return jsonResponse({ fileId, storagePath, uploadToken: data.token })
+      return jsonResponse({ fileId, storagePath, bucket, uploadToken: data.token })
     }
 
     if (action === 'submit_shared_file') {
@@ -560,26 +568,42 @@ Deno.serve(async (req) => {
         mime_type: mimeType,
         file_size: fileSize,
         storage_path: storagePath,
+        storage_bucket: input.privateSource === true ? 'interact-teacher-files' : 'interact-files',
       }).select('*').single()
       if (error) throw error
-      return jsonResponse({ file: withFileUrl(data) })
+      return jsonResponse({ file: { ...data, file_url: await teacherFileUrl(supabase, data) } })
     }
 
     if (action === 'list_shared_files') {
       const { data, error } = await supabase.from('shared_files')
         .select('*').eq('session_id', sessionId).order('created_at')
       if (error) throw error
-      return jsonResponse({ files: (data || []).map(withFileUrl) })
+      const files = await Promise.all((data || []).map(async file => ({
+        ...file,
+        file_url: await teacherFileUrl(supabase, file).catch(() => ''),
+      })))
+      return jsonResponse({ files })
+    }
+
+    if (action === 'set_shared_file_download') {
+      if (!validUuid(input.fileId) || typeof input.downloadable !== 'boolean') {
+        return jsonResponse({ message: '檔案下載設定不正確。' }, 400)
+      }
+      const { data, error } = await supabase.from('shared_files').update({ downloadable: input.downloadable })
+        .eq('id', input.fileId).eq('session_id', sessionId).select('id').maybeSingle()
+      if (error) throw error
+      if (!data) return jsonResponse({ message: '找不到檔案。' }, 404)
+      return jsonResponse({ ok: true })
     }
 
     if (action === 'delete_shared_file') {
       const fileId = input.fileId
       if (!validUuid(fileId)) return jsonResponse({ message: '檔案資料不正確。' }, 400)
       const { data: file, error: findError } = await supabase.from('shared_files')
-        .select('storage_path').eq('id', fileId).eq('session_id', sessionId).maybeSingle()
+        .select('storage_path, storage_bucket').eq('id', fileId).eq('session_id', sessionId).maybeSingle()
       if (findError) throw findError
       if (!file) return jsonResponse({ message: '找不到檔案。' }, 404)
-      const { error: storageError } = await supabase.storage.from('interact-files').remove([file.storage_path])
+      const { error: storageError } = await supabase.storage.from(file.storage_bucket).remove([file.storage_path])
       if (storageError) throw storageError
       const { error: deleteError } = await supabase.from('shared_files').delete().eq('id', fileId)
       if (deleteError) throw deleteError
@@ -651,9 +675,13 @@ Deno.serve(async (req) => {
         return jsonResponse({ response: withFileUrl(skipped) })
       }
 
+      if (input.onlyPending === true && !submission.some(row => ['pending', 'failed'].includes(row.analysis_status))) return jsonResponse({ responses: [] })
       const readableIds = readable.map((row) => row.id)
-      await supabase.from('file_responses')
-        .update({ analysis_status: 'analyzing', error_message: null }).in('id', readableIds)
+      const { data: claimed, error: claimError } = await supabase.from('file_responses')
+        .update({ analysis_status: 'analyzing', error_message: null, analyzed_at: new Date().toISOString() })
+        .eq('id', readableIds[0]).or('analysis_status.neq.analyzing,analyzed_at.lt.' + new Date(Date.now() - 5 * 60_000).toISOString()).select('id').maybeSingle()
+      if (claimError) throw claimError
+      if (!claimed) return jsonResponse({ responses: [] })
       try {
         const { data: question } = await supabase.from('questions')
           .select('type, prompt_text, screenshot_id').eq('id', fileRow.question_id).maybeSingle()
@@ -755,7 +783,8 @@ Deno.serve(async (req) => {
       const fromSharedFile = sharedFileId !== undefined && sharedFileId !== null && sharedFileId !== ''
       if (fromSharedFile && !validUuid(sharedFileId)) return jsonResponse({ message: '檔案資料不正確。' }, 400)
       if (!fromSharedFile && !validUuid(screenshotId)) return jsonResponse({ message: '請提供有效的截圖與出題方向。' }, 400)
-      if (!direction) return jsonResponse({ message: '請提供有效的截圖與出題方向。' }, 400)
+      const sourceMode = fromSharedFile && (input.sourceMode === 'exam' || input.sourceMode === 'survey') ? input.sourceMode : 'generate'
+      if (sourceMode === 'generate' && !direction) return jsonResponse({ message: '請提供有效的截圖與出題方向。' }, 400)
       if (!['random', 'multiple_choice', 'fill_blank', 'short_answer'].includes(requestedType)) {
         return jsonResponse({ message: '測驗題型設定不正確。' }, 400)
       }
@@ -771,8 +800,7 @@ Deno.serve(async (req) => {
         if (!isAnalyzableFile(sharedFile.mime_type, sharedFile.name)) {
           return jsonResponse({ message: 'AI 無法讀取這個檔案格式，無法用來出題。' }, 400)
         }
-        const { data: fileUrlData } = supabase.storage.from('interact-files').getPublicUrl(sharedFile.storage_path)
-        sourceUrl = fileUrlData.publicUrl
+        sourceUrl = await teacherFileUrl(supabase, sharedFile)
       } else {
         if (storagePath !== `sessions/${sessionId}/screenshots/${screenshotId}.${storagePath.split('.').at(-1)}` ||
             !/\.(png|jpg|webp)$/.test(storagePath)) {
@@ -837,8 +865,9 @@ Deno.serve(async (req) => {
           const generated = await generateCustomQuiz({
             sourceUrl,
             direction,
-            requestedCount,
-            requestedType: requestedType as 'random' | 'multiple_choice' | 'fill_blank' | 'short_answer',
+            sourceMode,
+            requestedCount: sourceMode === 'generate' ? requestedCount : null,
+            requestedType: (sourceMode === 'generate' ? requestedType : 'random') as 'random' | 'multiple_choice' | 'fill_blank' | 'short_answer',
           })
 
           if (!fromSharedFile) {
@@ -857,6 +886,8 @@ Deno.serve(async (req) => {
             direction,
             requested_count: requestedCount,
             requested_type: requestedType,
+            graded: sourceMode !== 'survey',
+            total_points: Math.round(generated.items.reduce((sum, item) => sum + item.points, 0) * 100) / 100,
           })
           if (quizError) throw quizError
 
@@ -867,6 +898,7 @@ Deno.serve(async (req) => {
             type: item.type,
             prompt_text: item.prompt_text,
             options: item.options,
+            allow_multiple: item.allow_multiple,
             points: item.points,
             translations: item.translations,
           })))
@@ -881,6 +913,8 @@ Deno.serve(async (req) => {
 
           const { error: questionUpdateError } = await supabase.from('questions').update({
             title: generated.title,
+            started_at: new Date().toISOString(),
+            answer_seconds: timingSeconds(input.answerSeconds, 600),
             translations: { en: { title: 'AI custom quiz', prompt_text: direction, options: [] } },
           }).eq('id', questionId)
           if (questionUpdateError) throw questionUpdateError
@@ -977,20 +1011,23 @@ Deno.serve(async (req) => {
     if (action === 'update_custom_quiz_key') {
       const questionId = input.questionId
       const itemId = input.itemId
-      const acceptedAnswers = normalizedOptions(input.acceptedAnswers).slice(0, 12)
+      const acceptedAnswers = Array.isArray(input.acceptedAnswers)
+        ? [...new Set(input.acceptedAnswers.filter((answer: unknown): answer is string => typeof answer === 'string').map((answer: string) => answer.trim()).filter(Boolean))].slice(0, 30)
+        : []
       if (!validUuid(questionId) || !validUuid(itemId) || !acceptedAnswers.length) {
         return jsonResponse({ message: '請提供有效的題目與正確答案。' }, 400)
       }
-      const { data: quiz, error: quizError } = await supabase.from('quizzes').select('id')
+      const { data: quiz, error: quizError } = await supabase.from('quizzes').select('id, graded, total_points')
         .eq('question_id', questionId).eq('session_id', sessionId).maybeSingle()
       if (quizError) throw quizError
       if (!quiz) return jsonResponse({ message: '找不到自訂測驗。' }, 404)
+      if (quiz.graded === false) return jsonResponse({ message: '這份問卷不計分。' }, 409)
       const { data: item, error: itemError } = await supabase.from('quiz_items').select('*')
         .eq('id', itemId).eq('quiz_id', quiz.id).maybeSingle()
       if (itemError) throw itemError
       if (!item) return jsonResponse({ message: '找不到測驗題目。' }, 404)
-      if (item.type === 'multiple_choice' && (acceptedAnswers.length !== 1 || !item.options.includes(acceptedAnswers[0]))) {
-        return jsonResponse({ message: '正確答案必須是題目中的一個選項。' }, 400)
+      if (item.type === 'multiple_choice' && ((!item.allow_multiple && acceptedAnswers.length !== 1) || acceptedAnswers.some(answer => !item.options.includes(answer)))) {
+        return jsonResponse({ message: '正確答案必須符合題目的選項與單選或複選設定。' }, 400)
       }
       const { error: keyError } = await supabase.from('quiz_item_keys')
         .update({ accepted_answers: acceptedAnswers }).eq('item_id', itemId)
@@ -1026,8 +1063,8 @@ Deno.serve(async (req) => {
           const values: Record<string, unknown> = { total_score: totalScore }
           if (isChoiceOnlyQuiz) {
             values.feedback = {
-              zh_tw: `本次選擇題得分 ${totalScore}/100。`,
-              en: `Multiple-choice score: ${totalScore}/100.`,
+              zh_tw: `本次選擇題得分 ${totalScore}/${quiz.total_points}。`,
+              en: `Multiple-choice score: ${totalScore}/${quiz.total_points}.`,
             }
           }
           const { error } = await supabase.from('quiz_attempts').update(values).eq('id', attemptId)
@@ -1050,7 +1087,7 @@ Deno.serve(async (req) => {
         return jsonResponse({ message: '截圖路徑不正確。' }, 400)
       }
 
-      const options = type === 'rating' ? RATING_OPTIONS : normalizedOptions(input.options)
+      let options = type === 'rating' ? RATING_OPTIONS : normalizedOptions(input.options)
       const allowMultiple = Boolean(input.allowMultiple) && ['poll', 'multiple_choice'].includes(type)
       const prepareSeconds = spokenTypes.has(type) ? timingSeconds(input.prepareSeconds, 300) : null
       const answerSeconds = timedTypes.has(type) ? timingSeconds(input.answerSeconds, 600) : null
@@ -1159,7 +1196,6 @@ Deno.serve(async (req) => {
       }
       // Image tiles have no words to translate, and handing a list of URLs to the
       // translator wastes a call to get the same URLs back.
-      const translatable = options.some((option) => option.startsWith('http')) ? [] : options
       const { data: objectList, error: objectError } = await supabase.storage
         .from('interact-screenshots')
         .list(`sessions/${sessionId}/screenshots`, { search: `${screenshotId}.`, limit: 2 })
@@ -1168,6 +1204,14 @@ Deno.serve(async (req) => {
         return jsonResponse({ message: '找不到已上傳的截圖。' }, 400)
       }
 
+      if (input.inferOptions === true && (type === 'poll' || type === 'multiple_choice')) {
+        const { data: imageUrl } = supabase.storage.from('interact-screenshots').getPublicUrl(storagePath)
+        const inferred = await inferChoiceQuestion(imageUrl.publicUrl, promptText, type)
+        options = normalizedOptions(inferred.options)
+        if (options.length < 2 || !inferred.prompt) return jsonResponse({ message: '無法從截圖辨識完整選項，請填寫選項後再派送。' }, 400)
+        promptText ||= inferred.prompt
+      }
+      const translatable = options.some((option) => option.startsWith('http')) ? [] : options
       if (type === 'rating') {
         const { data: imageUrl } = supabase.storage.from('interact-screenshots').getPublicUrl(storagePath)
         promptText = await generateRatingPrompt(imageUrl.publicUrl, promptText)
@@ -1230,6 +1274,7 @@ Deno.serve(async (req) => {
           allow_multiple: allowMultiple,
           prepare_seconds: prepareSeconds,
           answer_seconds: answerSeconds,
+          ...(spokenTypes.has(type) && input.audioAiGrading === false ? { audio_ai_grading: false } : {}),
           max_pins: maxPins,
           ...(type === 'hotspot' && input.liveHotspot === true ? { hotspot_live: true } : {}),
           choices,
@@ -1452,6 +1497,26 @@ Deno.serve(async (req) => {
       return jsonResponse({ question: data })
     }
 
+    if (action === 'grade_recording_manually') {
+      const score = input.score
+      if (!validUuid(input.questionId) || !validUuid(input.responseId) || typeof score !== 'number' || !Number.isFinite(score) || score < 0 || score > 100) {
+        return jsonResponse({ message: '請輸入 0 到 100 分。' }, 400)
+      }
+      const { data: question, error: questionError } = await supabase.from('questions').select('type,audio_ai_grading')
+        .eq('id', input.questionId).eq('session_id', sessionId).maybeSingle()
+      if (questionError) throw questionError
+      if (!question || !spokenTypes.has(question.type) || question.audio_ai_grading !== false) return jsonResponse({ message: '這題未設定為教師評分。' }, 409)
+      const { data: response, error } = await supabase.from('audio_responses')
+        .update({ score: Math.round(score), analysis_status: 'success', analyzed_at: new Date().toISOString() })
+        .eq('id', input.responseId).eq('question_id', input.questionId).eq('session_id', sessionId).select('participant_id').maybeSingle()
+      if (error) throw error
+      if (!response) return jsonResponse({ message: '找不到錄音作答。' }, 404)
+      const { error: syncError } = await supabase.from('answers').update({ answer_text: '[教師已評分]' })
+        .eq('question_id', input.questionId).eq('participant_id', response.participant_id)
+      if (syncError) throw syncError
+      return jsonResponse({ score: Math.round(score) })
+    }
+
     if (action === 'get_recording_results') {
       const questionId = input.questionId
       if (!validUuid(questionId)) return jsonResponse({ message: '題目資料格式不正確。' }, 400)
@@ -1465,7 +1530,7 @@ Deno.serve(async (req) => {
       if (!question || !['pronunciation', 'oral_response'].includes(question.type)) {
         return jsonResponse({ message: '找不到錄音題目。' }, 404)
       }
-      if (question.status === 'active') return jsonResponse({ responses: [] })
+
 
       const { data: responses, error } = await supabase
         .from('audio_responses')
@@ -1501,6 +1566,16 @@ Deno.serve(async (req) => {
     // Everything the enlarged 圖上點選 window draws. It runs in its own
     // BrowserWindow with no presenter page under it, so it fetches its own copy
     // rather than being handed one.
+    if (action === 'award_hotspot_stage') {
+      const areas = hotspotAreas(input.areas, 1)
+      if (!validUuid(input.questionId) || !validUuid(input.stageId) || !areas) return jsonResponse({ message: '正解區域格式不正確。' }, 400)
+      const { data, error } = await supabase.rpc('award_hotspot_stage', {
+        target_session: sessionId, target_question: input.questionId, stage_id: input.stageId, area: areas[0],
+      })
+      if (error) throw error
+      return data ? jsonResponse({ confirmed: true }) : jsonResponse({ message: '這一題已達框選上限，或已使用舊版計分。' }, 409)
+    }
+
     if (['get_hotspot_result', 'preview_hotspot_score', 'confirm_hotspot_score'].includes(action)) {
       const questionId = input.questionId
       if (!validUuid(questionId)) return jsonResponse({ message: '題目資料格式不正確。' }, 400)
@@ -1517,8 +1592,8 @@ Deno.serve(async (req) => {
 
       // Read the scorecard first so a visible confirmation always has its
       // committed answer grades in the snapshot that follows.
-      const { data: scorecard, error: scoreError } = action === 'get_hotspot_result' && question.hotspot_live && question.status === 'stopped'
-        ? await supabase.from('hotspot_scorecards').select('areas').eq('question_id', questionId).maybeSingle()
+      const { data: scorecard, error: scoreError } = action === 'get_hotspot_result' && question.hotspot_live
+        ? await supabase.from('hotspot_scorecards').select('*').eq('question_id', questionId).maybeSingle()
         : { data: null, error: null }
       if (scoreError) throw scoreError
 
@@ -1566,6 +1641,21 @@ Deno.serve(async (req) => {
         return jsonResponse({ confirmed })
       }
 
+      if (showingDrafts && scorecard) {
+        const byStudent = new Map(answers.map(row => [row.participant_id, row]))
+        for (let offset = 0; ; offset += 500) {
+          const { data: grades, error } = await supabase.from('answers')
+            .select('participant_id,participant_name,answer_values,round,hotspot_score').eq('question_id', questionId)
+            .eq('session_id', sessionId).eq('round', question.answer_round).order('participant_id').range(offset, offset + 499)
+          if (error) throw error
+          for (const grade of grades) {
+            const draft = byStudent.get(grade.participant_id)
+            if (draft) draft.hotspot_score = grade.hotspot_score
+            else answers.push(grade)
+          }
+          if (grades.length < 500) break
+        }
+      }
       const { data: shot, error: shotError } = question.screenshot_id
         ? await supabase.from('screenshots').select('public_url').eq('id', question.screenshot_id).maybeSingle()
         : { data: null, error: null }
@@ -1575,6 +1665,7 @@ Deno.serve(async (req) => {
         imageUrl: shot?.public_url || null,
         scorecard: scorecard ? {
           areas: scorecard.areas,
+          legacy: !scorecard.scored_at,
           scores: answers.map(answer => ({ participant_id: answer.participant_id, hits: (answer.hotspot_score ?? 0) / 2 })),
         } : null,
       })
@@ -1860,6 +1951,27 @@ Deno.serve(async (req) => {
       return jsonResponse({ ok: true })
     }
 
+    if (action === 'award_group_points') {
+      if (!validUuid(input.requestId) || !input.awards || typeof input.awards !== 'object' || Array.isArray(input.awards)) {
+        return jsonResponse({ message: '分組加分資料不正確。' }, 400)
+      }
+      const { data, error } = await supabase.rpc('award_classroom_groups', {
+        target_session: sessionId, batch_id: input.requestId, awards: input.awards,
+      })
+      if (error?.code === 'P0001') return jsonResponse({ message: error.message }, 400)
+      if (error) throw error
+      return jsonResponse({ ok: true, count: data })
+    }
+
+    if (action === 'split_participant_devices') {
+      if (!validUuid(input.participantId)) return jsonResponse({ message: '學員資料格式不正確。' }, 400)
+      const { data, error } = await supabase.rpc('split_classroom_devices', {
+        target_session: sessionId, actor: input.participantId,
+      })
+      if (error) throw error
+      return jsonResponse({ ok: true, count: data })
+    }
+
     if (action === 'award_participant_point') {
       const participantId = input.participantId
       if (!validUuid(participantId)) return jsonResponse({ message: '學員資料格式不正確。' }, 400)
@@ -2022,6 +2134,11 @@ Deno.serve(async (req) => {
           .from('interact-files')
           .remove(transferPaths.slice(index, index + 100))
         if (storageError) throw storageError
+      }
+      const teacherPaths = await listStorageFiles(supabase, 'interact-teacher-files', filePrefix)
+      for (let index = 0; index < teacherPaths.length; index += 100) {
+        const { error } = await supabase.storage.from('interact-teacher-files').remove(teacherPaths.slice(index, index + 100))
+        if (error) throw error
       }
       const { data: deletedSession, error: deleteError } = await supabase
         .from('sessions')

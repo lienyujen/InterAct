@@ -23,3 +23,6 @@ verify_jwt = false
 
 [functions.openai-realtime-session]
 verify_jwt = false
+
+[functions.backend-update-status]
+verify_jwt = false

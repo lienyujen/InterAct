@@ -1,7 +1,7 @@
 import { ManualClassroomGroups } from '../components/ManualClassroomGroups'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
-import { ArrowDownWideNarrow, CircleCheck, ClipboardList, Hand, Network, Plus, UserMinus, Users, X } from 'lucide-react'
+import { ArrowDownWideNarrow, CircleCheck, ClipboardList, Hand, Link2, Network, Plus, UserMinus, Users, X } from 'lucide-react'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { RosterManager } from '../components/RosterManager'
 import { getPresenterToken } from '../lib/presenterAuth'
@@ -213,6 +213,19 @@ export function RosterPage() {
   }, [points])
 
   const groupState = session?.classroom_groups
+  const splitDeviceNumbers = useMemo(() => {
+    const numbers = new Map<string, number>()
+    const counts = new Map<string, number>()
+    const separated = participants.filter(participant => participant.identity_separated)
+      .sort((a, b) => a.joined_at.localeCompare(b.joined_at) || a.id.localeCompare(b.id))
+    for (const participant of separated) {
+      const name = participant.name.trim().toLowerCase()
+      const number = (counts.get(name) || 0) + 1
+      counts.set(name, number)
+      numbers.set(participant.id, number)
+    }
+    return numbers
+  }, [participants])
 
   const rows = useMemo(() => {
     const computed = participationRows({
@@ -315,6 +328,9 @@ export function RosterPage() {
   const raisedCount = sortedRows.filter((row) => row.participation?.participant.hand_raised_at).length
   const joinedCount = participants.length
 
+  const [groupAwards, setGroupAwards] = useState<Record<string, string> | null>(null)
+  const awardRequest = useRef<string | null>(null)
+
   async function callPresenter(body: Record<string, unknown>, failure: string) {
     const presenterToken = getPresenterToken(sessionId)
     if (!presenterToken) { setError('這個場次沒有講者操作權限。'); return false }
@@ -329,6 +345,34 @@ export function RosterPage() {
     } catch (caught) {
       setError(caught instanceof Error && caught.message ? caught.message : failure)
       return false
+    }
+  }
+
+  async function awardGroups() {
+    const awards = Object.fromEntries((groupState?.groups || []).flatMap(group => {
+      const value = groupAwards?.[group.id]?.trim()
+      return value ? [[group.id, Number(value)]] : []
+    }))
+    if (!Object.keys(awards).length) { setGroupAwards(null); return }
+    awardRequest.current ??= crypto.randomUUID()
+    setBusyId('group-awards')
+    try {
+      if (await callPresenter({ action: 'award_group_points', requestId: awardRequest.current, awards }, '分組加分失敗。')) {
+        awardRequest.current = null
+        setGroupAwards(null)
+        await load()
+      }
+    } finally {
+      setBusyId('')
+    }
+  }
+
+  async function splitParticipant(participantId: string) {
+    setBusyId(participantId)
+    try {
+      if (await callPresenter({ action: 'split_participant_devices', participantId }, '拆分裝置失敗。')) await load()
+    } finally {
+      setBusyId('')
     }
   }
 
@@ -417,6 +461,12 @@ export function RosterPage() {
             <Hand size={14} />{raisedCount}
           </button>
         )}
+        {!!groupState?.groups.length && (
+          <button className="roster-sort" type="button" aria-pressed={groupAwards !== null}
+            disabled={busyId === 'group-awards'} onClick={() => setGroupAwards(current => current ? null : {})}>
+            <Plus size={14} />分組加分
+          </button>
+        )}
         <button className="roster-sort" type="button" title="切換排序" onClick={cycleSort}>
           <ArrowDownWideNarrow size={14} />{sortLabels[sort]}
         </button>
@@ -431,7 +481,27 @@ export function RosterPage() {
       )}
       {error && <p className="error roster-error">{error}</p>}
 
-      {sortedRows.length ? (
+      {groupAwards && groupState?.groups.length ? (
+        <form onSubmit={event => { event.preventDefault(); void awardGroups() }}>
+          <ol className="roster-list">
+            {groupState.groups.map(group => (
+              <li className="roster-row" key={group.id}>
+                <label className="roster-name" htmlFor={'group-award-' + group.id}>{group.icon} {group.name}</label>
+                <input className="roster-group-award" id={'group-award-' + group.id} type="number" min={1} max={2147483647}
+                  step={1} placeholder="加分" disabled={busyId === 'group-awards'} value={groupAwards[group.id] ?? ''}
+                  onChange={event => {
+                    awardRequest.current = null
+                    setGroupAwards({ ...groupAwards, [group.id]: event.target.value })
+                  }} />
+              </li>
+            ))}
+          </ol>
+          <div className="modal-actions">
+            <button className="roster-sort" type="button" disabled={busyId === 'group-awards'} onClick={() => setGroupAwards(null)}>取消</button>
+            <button type="submit" disabled={busyId === 'group-awards'}>確認加分</button>
+          </div>
+        </form>
+      ) : sortedRows.length ? (
         <ol className="roster-list">
           {sortedRows.map((row) => {
             const participation = row.participation
@@ -467,6 +537,14 @@ export function RosterPage() {
                 )}
                 <span className="roster-name">
                   {row.name}
+                  {participation && splitDeviceNumbers.has(participation.participant.id) && (
+                    <span className="roster-tag is-quiet">裝置 {splitDeviceNumbers.get(participation.participant.id)}</span>
+                  )}
+                  {(participation?.participant.device_count ?? 1) > 1 && participation && (
+                    <button className="roster-device-link" type="button" disabled={busy}
+                      title="已合併多個裝置，按一下拆分" aria-label={'拆分 ' + row.name + ' 的裝置'}
+                      onClick={() => void splitParticipant(participation.participant.id)}><Link2 size={15} /></button>
+                  )}
                   {row.group && (
                     <span role="img" aria-label={`組別：${row.group.name}`} title={row.group.name}>
                       {row.group.icon}

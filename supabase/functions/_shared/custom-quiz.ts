@@ -3,6 +3,7 @@ import { getAdminClient } from './supabase.ts'
 
 type RequestedType = 'random' | 'multiple_choice' | 'fill_blank' | 'short_answer'
 type ItemType = Exclude<RequestedType, 'random'>
+export type QuizSourceMode = 'generate' | 'exam' | 'survey'
 
 const itemTypes = new Set<ItemType>(['multiple_choice', 'fill_blank', 'short_answer'])
 
@@ -14,7 +15,6 @@ const quizGenerationSchema = {
     items: {
       type: 'array',
       minItems: 1,
-      maxItems: 10,
       items: {
         type: 'object',
         additionalProperties: false,
@@ -24,6 +24,8 @@ const quizGenerationSchema = {
           options: { type: 'array', items: { type: 'string' } },
           accepted_answers: { type: 'array', items: { type: 'string' } },
           rubric: { type: 'string' },
+          points: { type: 'number' },
+          allow_multiple: { type: 'boolean' },
           translation_en: {
             type: 'object',
             additionalProperties: false,
@@ -34,7 +36,7 @@ const quizGenerationSchema = {
             required: ['prompt_text', 'options'],
           },
         },
-        required: ['type', 'prompt_text', 'options', 'accepted_answers', 'rubric', 'translation_en'],
+        required: ['type', 'prompt_text', 'options', 'accepted_answers', 'rubric', 'points', 'allow_multiple', 'translation_en'],
       },
     },
   },
@@ -156,6 +158,7 @@ export async function generateCustomQuiz(input: {
   direction: string
   requestedCount: number | null
   requestedType: RequestedType
+  sourceMode?: QuizSourceMode
 }) {
   const apiKey = Deno.env.get('GEMINI_API_KEY')
   const [model, fallbackModel] = geminiModels('realtime')
@@ -164,7 +167,9 @@ export async function generateCustomQuiz(input: {
   const imageResponse = await fetch(input.sourceUrl)
   if (!imageResponse.ok) throw new Error(`Could not download the quiz source (${imageResponse.status}).`)
   const mimeType = imageResponse.headers.get('content-type') || 'image/png'
-  const imageBase64 = bytesToBase64(new Uint8Array(await imageResponse.arrayBuffer()))
+  const sourcePart = /^text\//i.test(mimeType)
+    ? { text: await imageResponse.text() }
+    : { inlineData: { mimeType: mimeType.split(';')[0], data: bytesToBase64(new Uint8Array(await imageResponse.arrayBuffer())) } }
 
   const countInstruction = input.requestedCount
     ? `必須產生恰好 ${input.requestedCount} 題。`
@@ -181,17 +186,24 @@ export async function generateCustomQuiz(input: {
     ? '題目、選項、答案與評分準則必須使用教師在出題方向中指定的語言；若未指定，使用出題方向與教材的主要語言。'
     : `教師已指定測驗語言為 ${requestedLanguage}；題目標題、題幹、選項、答案與評分準則都必須使用 ${requestedLanguage}。`
 
+  const exam = input.sourceMode === 'exam'
+  const survey = input.sourceMode === 'survey'
+  const sourceInstruction = exam
+    ? '逐題轉錄整份原測驗（最多 100 題），照錄原文、原語言、題號、題序與選項順序，保留作答說明、題組共用材料和表格文字。不得省略、改寫或另出題。選擇題使用原有選項，依原題指示決定 allow_multiple。配分欄 points 優先使用每題明載的分數（包括由大題的明載總分及題數可確定的配分）。未標明的題目依比重補配分；若全卷沒有配分，依難度與作答量配置全卷共 100 分。正解與解析只可填入 accepted_answers 或 rubric。若有題目必須看到圖形才能作答、內容無法辨識，或者題數超過上限，回傳空 items。'
+    : survey
+      ? '依教師方向製成問卷或課後回饋（最多 100 題）。若來源已有問卷題目，保留原文、題序和選項，否則從文件建立適當的回饋問題。不要建立答案、評分標準或配分，accepted_answers 給空陣列、rubric 給空字串、points 給 0。多選題把 allow_multiple 設為 true。'
+      : languageInstruction + countInstruction + typeInstruction + '選擇題須有 2 至 6 個互不重複的選項且為單選。'
   const requestPayload = {
     systemInstruction: {
       parts: [{
-        text: `你是 InterAct 的測驗設計助理。請根據教師提供的教材和出題方向建立適合課堂即時作答的測驗。${languageInstruction} translation_en 一律提供忠實自然的英文版本；若主文已是英文則保持相同意思。${countInstruction}${typeInstruction} 選擇題須有 2 至 6 個互不重複的選項，accepted_answers 只能包含正確選項原文。填充題請在題幹使用 ____ 標示作答處，accepted_answers 提供可接受答案與常見同義答案。簡答題提供參考答案於 accepted_answers，並在 rubric 寫出具體評分準則。不得捏造教材無法支持的專有事實；若教材資訊有限，應依教師的出題方向設計可合理回答的理解題。`,
+        text: `你是 InterAct 的測驗設計助理。請根據教師提供的教材和出題方向準備課堂活動。${sourceInstruction} translation_en 一律提供忠實自然的英文版本。評分模式的選擇題 accepted_answers 只列出正確選項原文，填充題提供可接受答案，簡答題提供參考答案與評分準則。`,
       }],
     },
     contents: [{
       role: 'user',
       parts: [
         { text: JSON.stringify({ direction: input.direction, requested_count: input.requestedCount, requested_type: input.requestedType, requested_language: requestedLanguage }) },
-        { inlineData: { mimeType, data: imageBase64 } },
+        sourcePart,
       ],
     }],
   }
@@ -223,7 +235,8 @@ export async function generateCustomQuiz(input: {
   if (!outputText) throw new Error('Gemini returned no quiz.')
   const output = JSON.parse(outputText) as { title?: unknown; items?: unknown }
   if (!Array.isArray(output.items)) throw new Error('AI returned an invalid quiz item list.')
-  if (output.items.length < 1 || output.items.length > 10) throw new Error('AI returned an unsupported question count.')
+  const limit = exam || survey ? 100 : 10
+  if (output.items.length < 1 || output.items.length > limit) throw new Error('來源無法完整轉成可作答的題目，或超過可派送題數。')
   if (input.requestedCount && output.items.length !== input.requestedCount) throw new Error('AI did not follow the requested question count.')
 
   const basePoints = Math.floor(100 / output.items.length)
@@ -233,31 +246,40 @@ export async function generateCustomQuiz(input: {
     const type = item.type as ItemType
     if (!itemTypes.has(type)) throw new Error(`AI returned an invalid type for item ${index + 1}.`)
     if (input.requestedType !== 'random' && type !== input.requestedType) throw new Error('AI did not follow the requested question type.')
-    const promptText = typeof item.prompt_text === 'string' ? item.prompt_text.trim().slice(0, 2000) : ''
-    if (!promptText) throw new Error(`Item ${index + 1} has no prompt.`)
-    const options = cleanStrings(item.options, 6)
-    const acceptedAnswers = cleanStrings(item.accepted_answers, 12)
+    const promptText = typeof item.prompt_text === 'string' ? item.prompt_text.trim() : ''
+    if (!promptText || promptText.length > 12000) throw new Error(`Item ${index + 1} has no prompt.`)
+    const options = cleanStrings(item.options, exam || survey ? 30 : 6)
+    if (exam && type === 'multiple_choice' && (!Array.isArray(item.options) || item.options.length !== options.length)) {
+      throw new Error(`第 ${index + 1} 題的選項無法完整保留。`)
+    }
+    const allowMultiple = (exam || survey) && item.allow_multiple === true
+    const acceptedAnswers = survey ? [] : cleanStrings(item.accepted_answers, 30)
     if (type === 'multiple_choice') {
       if (options.length < 2) throw new Error(`Item ${index + 1} needs at least two options.`)
-      if (!acceptedAnswers.length || acceptedAnswers.some((answer) => !options.includes(answer))) {
+      if (!survey && (!acceptedAnswers.length || (!allowMultiple && acceptedAnswers.length !== 1) || acceptedAnswers.some((answer) => !options.includes(answer)))) {
         throw new Error(`Item ${index + 1} has an invalid answer key.`)
       }
     }
-    if (type === 'fill_blank' && !acceptedAnswers.length) throw new Error(`Item ${index + 1} needs an accepted answer.`)
+    if (!survey && type === 'fill_blank' && !acceptedAnswers.length) throw new Error(`Item ${index + 1} needs an accepted answer.`)
     const translation = (item.translation_en || {}) as Record<string, unknown>
-    const translatedPrompt = typeof translation.prompt_text === 'string' ? translation.prompt_text.trim().slice(0, 2000) : ''
-    const translatedOptions = cleanStrings(translation.options, 6)
+    const translatedPrompt = typeof translation.prompt_text === 'string' ? translation.prompt_text.trim().slice(0, 12000) : ''
+    const translatedOptions = cleanStrings(translation.options, exam || survey ? 30 : 6)
     const aligned = translatedOptions.length === options.length
-    const order = type === 'multiple_choice' ? shuffledOrder(options.length) : []
+    const order = type === 'multiple_choice'
+      ? exam || survey ? options.map((_, index) => index) : shuffledOrder(options.length)
+      : []
     const shownOptions = order.map((at) => options[at])
     const shownTranslated = aligned ? order.map((at) => translatedOptions[at]) : translatedOptions
+    const points = survey ? 0 : exam ? Math.round(Number(item.points) * 100) / 100 : basePoints + (index < remainder ? 1 : 0)
+    if (!Number.isFinite(points) || points < 0 || (!survey && points === 0)) throw new Error(`第 ${index + 1} 題配分不正確。`)
     return {
       id: crypto.randomUUID(),
       position: index + 1,
       type,
       prompt_text: promptText,
       options: type === 'multiple_choice' ? shownOptions : [],
-      points: basePoints + (index < remainder ? 1 : 0),
+      points,
+      allow_multiple: allowMultiple,
       translations: {
         en: {
           prompt_text: translatedPrompt || promptText,
@@ -367,10 +389,10 @@ export async function gradeCustomQuizAttempt(attemptId: string) {
     totalScore = Math.round(totalScore * 100) / 100
     const overallFeedbackZhTw = aiGradingInput.length
       ? String(output.overall_feedback_zh_tw || '')
-      : `本次選擇題得分 ${totalScore}/100。`
+      : `本次選擇題得分 ${totalScore}/${attempt.max_score}。`
     const overallFeedbackEn = aiGradingInput.length
       ? String(output.overall_feedback_en || '')
-      : `Multiple-choice score: ${totalScore}/100.`
+      : `Multiple-choice score: ${totalScore}/${attempt.max_score}.`
     const { error: updateError } = await supabase.from('quiz_attempts').update({
       status: 'graded',
       total_score: totalScore,

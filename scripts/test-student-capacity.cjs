@@ -140,6 +140,7 @@ async function main() {
   c.context.liveSessionId = c.session.id
   c.context.scheduleLoad = () => scheduled++
   c.context.refreshParticipantRow = () => {}
+  c.context.syncDeviceIdentity = () => {}
   c.context.pageVisible = true
   c.context.sessionGone = false
   c.context.broadcastSync = false
@@ -167,7 +168,7 @@ async function main() {
   const questionTypes = fs.readFileSync('src/types/index.ts', 'utf8').match(/export type QuestionType = (.*)/)[1].match(/'([^']+)'/g).map(value => value.slice(1, -1))
   for (const type of questionTypes) {
     let writes = 0, release
-    const s = { Error, message: '尚未回答也能發問', participant: { id: 'student', name: 'Student' }, sessionId: 'class',
+    const s = { Error, message: '尚未回答也能發問', participant: { id: 'student', name: 'Student' }, sessionId: 'class', participantToken: null,
       session: { status: 'active', anonymous_enabled: true }, question: { type, status: 'active' }, answer: null,
       onBreak: true, danmakuOpen: true, messageSending: { current: false }, messageFitsLimit: () => true,
       setError() {}, setMessageBusy() {}, setMessage() {},

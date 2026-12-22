@@ -97,6 +97,7 @@ export function participationRows(input: Input): ParticipationRow[] {
 
   // Being among the first to answer is the part of "keen" that a raw count
   // misses, so the earliest few on each question are noted.
+  const surveys = new Set(input.quizAttempts.filter(attempt => attempt.max_score === 0).map(attempt => attempt.question_id))
   const quickByParticipant = new Map<string, number>()
   const byQuestion = new Map<string, Answer[]>()
   for (const answer of input.answers) {
@@ -104,7 +105,8 @@ export function participationRows(input: Input): ParticipationRow[] {
     if (!byQuestion.has(answer.question_id)) byQuestion.set(answer.question_id, [])
     byQuestion.get(answer.question_id)?.push(answer)
   }
-  for (const list of byQuestion.values()) {
+  for (const [questionId, list] of byQuestion) {
+    if (surveys.has(questionId)) continue
     const ordered = [...list].sort((a, b) => a.submitted_at.localeCompare(b.submitted_at))
     for (const answer of ordered.slice(0, 3)) {
       quickByParticipant.set(answer.participant_id, (quickByParticipant.get(answer.participant_id) || 0) + 1)
@@ -206,7 +208,7 @@ export function participationRows(input: Input): ParticipationRow[] {
     const uploadScore = upload ? Math.round(upload.total / upload.count) : null
 
     let score = 0
-    score += [...answeredQuestionIds].filter(id => !liveHotspots.has(id)).length * 10
+    score += [...answeredQuestionIds].filter(id => !liveHotspots.has(id) && !surveys.has(id)).length * 10
     score += own.reduce((total, answer) => (
       total + (liveHotspots.has(answer.question_id) ? answer.hotspot_score ?? 0 : 0)
     ), 0)
@@ -236,7 +238,8 @@ export function participationRows(input: Input): ParticipationRow[] {
     else if (focusStreakMs >= 10 * 60_000) score += 10
 
     const badges: Badge[] = []
-    const assigned = asked.filter(question => !question.target_participant_ids || question.target_participant_ids.includes(participant.id))
+    const assigned = asked.filter(question => !surveys.has(question.id)
+      && (!question.target_participant_ids || question.target_participant_ids.includes(participant.id)))
     const askedCount = assigned.length
     if (askedCount >= 3 && assigned.every(question => answeredQuestionIds.has(question.id))) {
       badges.push({ key: 'perfect', icon: '🏅', label: '全勤', detail: `${askedCount} 題全數作答` })

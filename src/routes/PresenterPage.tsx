@@ -109,6 +109,7 @@ export function PresenterPage() {
   const preparedShotRef = useRef<{ screenshotId: string; storagePath: string; file: File } | null>(null)
   // Read by the polling timer, which must not overwrite a row mid-marking.
   const markingRef = useRef(false)
+  const batchGradingRef = useRef(false)
   const [gradeProgress, setGradeProgress] = useState<{ done: number; total: number } | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsBusy, setSettingsBusy] = useState(false)
@@ -363,7 +364,7 @@ export function PresenterPage() {
           setQuizResults((quizData as PresenterQuizResults | null) || null)
         }
         setAudioResponses([])
-      } else if (loadedQuestion && ['pronunciation', 'oral_response'].includes(loadedQuestion.type) && loadedQuestion.status !== 'active') {
+      } else if (loadedQuestion && ['pronunciation', 'oral_response'].includes(loadedQuestion.type)) {
         setQuizResults(null)
         const presenterToken = getPresenterToken(sessionId)
         if (presenterToken) {
@@ -1084,6 +1085,7 @@ export function PresenterPage() {
           storagePath: prepared.storagePath,
           direction: quizSettings?.direction || promptText,
           requestedCount: quizSettings?.requestedCount ?? null,
+          answerSeconds: timing.answerSeconds,
           requestedType: quizSettings?.requestedType || 'random',
         } : {
           action: 'create_question',
@@ -1094,6 +1096,8 @@ export function PresenterPage() {
           storagePath: prepared.storagePath,
           questionType: type,
           options: dispatchOptions,
+          inferOptions: request.inferOptions,
+          audioAiGrading: request.audioAiGrading,
           allowMultiple,
           prepareSeconds: timing.prepareSeconds,
           answerSeconds: timing.answerSeconds,
@@ -1571,6 +1575,29 @@ export function PresenterPage() {
     })
   }
 
+  async function gradePendingFiles(questionId: string) {
+    if (batchGradingRef.current || markingRef.current) return
+    batchGradingRef.current = true
+    setAnalysisError('')
+    try {
+      const presenterToken = requirePresenterToken()
+      const data = await callPresenter({ action: 'get_file_responses', sessionId, presenterToken, questionId }, '無法讀取作答。')
+      const rows = (data.responses || []) as FileResponse[]
+      const pending = [...new Map(rows.filter(item => item.analysis_status === 'pending' || item.analysis_status === 'failed')
+        .map(item => [item.participant_id, item])).values()]
+      let failed = 0
+      for (const [index, item] of pending.entries()) {
+        setGradeProgress({ done: index, total: pending.length })
+        try { await analyzeFileResponse(item.id, true) } catch { failed += 1 }
+      }
+      if (failed) setAnalysisError(failed + ' 份未完成批改，可再次一鍵批改。')
+      await refreshFileResponses()
+    } finally {
+      batchGradingRef.current = false
+      setGradeProgress(null)
+    }
+  }
+
   async function analyzeQuestion() {
     if (!question) return
     const presenterToken = getPresenterToken(sessionId)
@@ -1582,29 +1609,7 @@ export function PresenterPage() {
     setAnalysisBusy(true)
     setAnalysisError('')
     try {
-      // The class picture is built from the individual marks, so whatever is
-      // still unmarked gets marked first. One request per student, not per file:
-      // a whole class in a single call would outlive the function that sent it.
-      // Work already paid for is skipped, and one unreadable photo stops nothing.
-      if (question.type === 'file_upload' || question.type === 'drawing') {
-        const unmarked = fileResponses.filter((item) => item.question_id === question.id
-          && ['pending', 'failed'].includes(item.analysis_status))
-        // Marking is per student, so a submission of three pages is one unit of
-        // work; counting pages would promise more presses than it makes.
-        const pending = [...new Set(unmarked.map((item) => item.participant_id))]
-          .map((participantId) => unmarked.find((item) => item.participant_id === participantId))
-          .filter((item): item is FileResponse => Boolean(item))
-        for (const [index, item] of pending.entries()) {
-          setGradeProgress({ done: index, total: pending.length })
-          try {
-            await analyzeFileResponse(item.id)
-          } catch {
-            // The failure is recorded on the row itself; the rest still gets marked.
-          }
-        }
-        setGradeProgress(null)
-        await refreshFileResponses()
-      }
+      if (question.type === 'file_upload' || question.type === 'drawing') await gradePendingFiles(question.id)
       const { data, error } = await requireSupabase().functions.invoke('analyze-question', {
         body: { sessionId, questionId: question.id, presenterToken },
       })
@@ -1909,8 +1914,10 @@ export function PresenterPage() {
         sessionId,
         presenterToken,
         sharedFileId: fileId,
+        sourceMode: settings.sourceMode,
         direction: settings.direction,
         requestedCount: settings.requestedCount,
+        answerSeconds: settings.answerSeconds,
         requestedType: settings.requestedType,
       }, 'AI 出題失敗。')
       if (!data?.question) throw new Error('AI 未回傳已建立的題目。')
@@ -1928,13 +1935,14 @@ export function PresenterPage() {
       for (const file of files) {
         const prepared = await callPresenter({
           action: 'prepare_shared_file_upload',
+          privateSource: true,
           sessionId,
           presenterToken,
           fileName: file.name,
           fileSize: file.size,
         }, '無法準備檔案上傳。')
         const { error: uploadError } = await supabase.storage
-          .from('interact-files')
+          .from(prepared.bucket as string)
           .uploadToSignedUrl(prepared.storagePath as string, prepared.uploadToken as string, file, {
             contentType: file.type || 'application/octet-stream',
             upsert: false,
@@ -1942,6 +1950,7 @@ export function PresenterPage() {
         if (uploadError) throw uploadError
         await callPresenter({
           action: 'submit_shared_file',
+          privateSource: true,
           sessionId,
           presenterToken,
           storagePath: prepared.storagePath,
@@ -1954,6 +1963,13 @@ export function PresenterPage() {
     } finally {
       setBusy(false)
     }
+  }
+
+  async function setSharedFileDownload(fileId: string, downloadable: boolean) {
+    await callPresenter({
+      action: 'set_shared_file_download', sessionId, presenterToken: requirePresenterToken(), fileId, downloadable,
+    }, '檔案下載設定失敗。')
+    setSharedFiles(current => current.map(file => file.id === fileId ? { ...file, downloadable } : file))
   }
 
   async function deleteSharedFile(fileId: string) {
@@ -2056,13 +2072,14 @@ export function PresenterPage() {
 
   // One press marks the student, not the file: the backend reads all the pages
   // they sent together and returns every row it touched.
-  async function analyzeFileResponse(responseId: string) {
+  async function analyzeFileResponse(responseId: string, onlyPending = false) {
+    if (markingRef.current || (batchGradingRef.current && !onlyPending)) return []
     const presenterToken = requirePresenterToken()
     setFileBusyId(responseId)
     markingRef.current = true
     try {
       const data = await callPresenter({
-        action: 'analyze_file_response', sessionId, presenterToken, responseId,
+        action: 'analyze_file_response', sessionId, presenterToken, responseId, onlyPending,
       }, 'AI 批改失敗。')
       const updated = (data.responses as FileResponse[] | undefined)
         || (data.response ? [data.response as FileResponse] : [])
@@ -2264,6 +2281,13 @@ export function PresenterPage() {
           fileBusyId={fileBusyId}
           fileResponses={questionFileResponses}
           gradeProgress={gradeProgress}
+          onGradeUploads={(questionId) => void gradePendingFiles(questionId).catch(error => setAnalysisError(String(error)))}
+          onGradeRecording={async (questionId, responseId, score) => {
+            try {
+              await callPresenter({ action: 'grade_recording_manually', sessionId, presenterToken: requirePresenterToken(), questionId, responseId, score }, '無法儲存錄音分數。')
+              setAudioResponses(current => current.map(item => item.id === responseId ? { ...item, score, analysis_status: 'success' } : item))
+            } catch (error) { setAnalysisError(String(error)) }
+          }}
           isCurrentQuestion={question?.id === session.current_question_id}
           onlineCount={resultOnlineCount}
           question={question}
@@ -2357,6 +2381,7 @@ export function PresenterPage() {
       />
       {fileTransferOpen && (
         <FileTransferModal
+          anonymousEnabled={session.anonymous_enabled}
           groupRoster={{ sessionId, participants, manual: session.classroom_groups }}
           busy={busy}
           collectQuestion={collectQuestion}
@@ -2364,11 +2389,14 @@ export function PresenterPage() {
           fileResponses={collectFileResponses}
           sharedFiles={sharedFiles}
           onAnalyzeResponse={async (responseId) => { await analyzeFileResponse(responseId) }}
+          onGradeUploads={gradePendingFiles}
+          gradingUploads={Boolean(gradeProgress)}
           onClose={() => setFileTransferOpen(false)}
           onDeleteSharedFile={deleteSharedFile}
           onRefreshResponses={refreshFileResponses}
           onCreateFileQuiz={createFileQuiz}
           onShareFiles={shareFiles}
+          onSetSharedFileDownload={setSharedFileDownload}
           onStartCollect={startFileCollect}
           onStopCollect={stopFileCollect}
         />

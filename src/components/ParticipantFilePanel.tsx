@@ -5,7 +5,7 @@ import { requireSupabase } from '../lib/supabase'
 import { usePageVisibility } from '../lib/usePageVisibility'
 import { participantText } from '../lib/participantI18n'
 import type { ParticipantLocale } from '../lib/participantI18n'
-import { downloadHref, publicFileUrl } from '../lib/fileLinks'
+import { publicFileUrl } from '../lib/fileLinks'
 import { createCoalescedLoader } from '../lib/coalescedLoad'
 import type { FileAnalysis, FileAnalysisStatus, SharedFile } from '../types'
 
@@ -24,7 +24,28 @@ function formatSize(bytes: number) {
 
 export function ParticipantSharedFiles({ sessionId, locale, live = true }: Props) {
   const visible = usePageVisibility()
-  const [files, setFiles] = useState<SharedFile[]>([])
+  const [files, setFiles] = useState<Array<Pick<SharedFile, 'id' | 'name' | 'file_size'>>>([])
+  const [downloadError, setDownloadError] = useState(false)
+  const [downloading, setDownloading] = useState<string | null>(null)
+
+  async function download(fileId: string) {
+    setDownloading(fileId)
+    setDownloadError(false)
+    try {
+      const { data, error } = await requireSupabase().functions.invoke('participant-action', {
+        body: { action: 'get_shared_file_download', sessionId, fileId },
+      })
+      if (error || !data?.url) throw error || new Error('Download URL missing')
+      const link = document.createElement('a')
+      link.href = data.url
+      link.rel = 'noreferrer'
+      link.click()
+    } catch {
+      setDownloadError(true)
+    } finally {
+      setDownloading(null)
+    }
+  }
 
   useEffect(() => {
     if (!sessionId || !visible) return
@@ -33,10 +54,11 @@ export function ParticipantSharedFiles({ sessionId, locale, live = true }: Props
 
     async function load() {
       const { data } = await supabase.from('shared_files')
-        .select('*').eq('session_id', sessionId).order('created_at')
-      if (active) setFiles((data || []) as SharedFile[])
+        .select('id, name, file_size').eq('session_id', sessionId).eq('downloadable', true).order('created_at')
+      if (active) setFiles(data || [])
     }
     void load()
+    const timer = live ? window.setInterval(() => void load(), 10_000) : undefined
 
     const channel = live ? supabase.channel(`shared-files:${sessionId}`)
       .on('postgres_changes', {
@@ -54,6 +76,7 @@ export function ParticipantSharedFiles({ sessionId, locale, live = true }: Props
 
     return () => {
       active = false
+      window.clearInterval(timer)
       document.removeEventListener('visibilitychange', onVisible)
       window.removeEventListener('focus', onVisible)
       if (channel) void supabase.removeChannel(channel)
@@ -68,17 +91,13 @@ export function ParticipantSharedFiles({ sessionId, locale, live = true }: Props
       <ul>
         {files.map((file) => (
           <li key={file.id}>
-            <a
-              href={downloadHref(file.file_url || publicFileUrl(file.storage_path), file.name)}
-              rel="noreferrer"
-              target="_blank"
-            >
-              {file.name}
-            </a>
+            <button className="ghost-button" type="button" disabled={downloading !== null}
+              onClick={() => void download(file.id)}><Download size={15} />{file.name}</button>
             <span className="muted">{formatSize(file.file_size)}</span>
           </li>
         ))}
       </ul>
+      {downloadError && <p className="error">{locale === 'en' ? 'This file is currently unavailable for download.' : '目前無法下載這個檔案。'}</p>}
     </section>
   )
 }

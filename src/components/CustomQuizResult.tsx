@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { BrainCircuit, Check, Clock3, Maximize2, Save, X } from 'lucide-react'
 import type { PresenterQuizResults, Question } from '../types'
 import { QuestionStopControl } from './QuestionStopControl'
+import { formatSeconds, presenterDeadline, useSecondsLeft } from '../lib/questionTiming'
 import { quizItemStats } from '../lib/quizItemStats'
 
 type Props = {
@@ -39,17 +40,33 @@ export function QuizAnswerEditor({ showAnswers, busyItemId, draftAnswers, result
       {results.items.map((item, index) => {
         const acceptedAnswers = acceptedAnswersFor(results, item.id)
         const stats = quizItemStats(results, item.id)
+        const survey = results.quiz?.graded === false
+        const responses = new Map(results.answers.filter(answer => answer.item_id === item.id).map(answer => [answer.attempt_id, answer]))
         return (
           <article className="presenter-quiz-review-item" key={item.id}>
             <div className="presenter-quiz-question-heading">
               <span>{index + 1}</span>
               <strong>{item.prompt_text}</strong>
-              <small>{item.points} 分</small>
+              {!survey && <small>{item.points} 分</small>}
             </div>
-            <p className="muted">已交 {stats.submitted} 人 · 答對 {stats.correct} 人 · 答錯／未滿分 {stats.wrong.length} 人 · 待評 {stats.pending} 人 · 未作答 {stats.missing} 人</p>
+            <p className="muted">已交 {stats.submitted} 人{!survey && <> · 答對 {stats.correct} 人 · 答錯／未滿分 {stats.wrong.length} 人 · 待評 {stats.pending} 人 · 未作答 {stats.missing} 人</>}</p>
             {stats.wrong.length > 0 && <details><summary>查看本題需補強學員（{stats.wrong.length} 人）</summary><ul>{stats.wrong.map(student =>
               <li key={student.id}>{anonymousEnabled ? student.anonymousName : student.name}</li>)}</ul></details>}
-            {item.type === 'multiple_choice' ? (
+            {responses.size > 0 && (
+              <details>
+                <summary>查看本題作答（{responses.size} 人）</summary>
+                <ul>{results.attempts.map((attempt, index) => {
+                  const response = responses.get(attempt.id)
+                  if (!response) return null
+                  return <li key={attempt.id}>
+                    <strong>{anonymousEnabled ? '匿名學員 ' + (index + 1) : attempt.participant_name}</strong>
+                    <div>{response.answer_values?.join('、') || response.answer_text}</div>
+                    {!survey && response.score !== null && <small>{response.score}/{item.points} 分</small>}
+                  </li>
+                })}</ul>
+              </details>
+            )}
+            {survey ? null : item.type === 'multiple_choice' ? (
               <div className="presenter-quiz-options">
                 {item.options.map((option) => {
                   const selected = showAnswers && acceptedAnswers.includes(option)
@@ -59,7 +76,12 @@ export function QuizAnswerEditor({ showAnswers, busyItemId, draftAnswers, result
                       disabled={busyItemId === item.id}
                       key={option}
                       type="button"
-                      onClick={() => void onUpdateAnswer(item.id, [option])}
+                      onClick={() => {
+                        const next = item.allow_multiple
+                          ? acceptedAnswers.includes(option) ? acceptedAnswers.filter(value => value !== option) : [...acceptedAnswers, option]
+                          : [option]
+                        if (next.length) void onUpdateAnswer(item.id, next)
+                      }}
                     >
                       <span className="presenter-answer-marker">{selected && <Check size={16} />}</span>
                       <span>{option}</span>
@@ -94,6 +116,7 @@ export function QuizAnswerEditor({ showAnswers, busyItemId, draftAnswers, result
 }
 
 export function CustomQuizResult({ anonymousEnabled, question, results, onlineCount, isCurrentQuestion, onRecallQuestion, onStopQuestion, onResumeQuestion, onNextRound, onUpdateAnswer }: Props) {
+  const seconds = useSecondsLeft(question.status === 'active' ? presenterDeadline(question) : null)
   const [expanded, setExpanded] = useState(false)
   const [busyItemId, setBusyItemId] = useState('')
   const [error, setError] = useState('')
@@ -116,6 +139,7 @@ export function CustomQuizResult({ anonymousEnabled, question, results, onlineCo
   if (!results.quiz) {
     return <section className="panel result-panel"><p className="muted">AI 正在出題中，請稍候...</p></section>
   }
+  const survey = results.quiz.graded === false
   const graded = results.attempts.filter((attempt) => attempt.status === 'graded')
   const grading = results.attempts.filter((attempt) => attempt.status === 'grading')
   const average = graded.length
@@ -155,7 +179,7 @@ export function CustomQuizResult({ anonymousEnabled, question, results, onlineCo
   return (
     <section className="panel result-panel custom-quiz-result">
       <div className="result-heading">
-        <div><p className="eyebrow"><BrainCircuit size={17} />自訂測驗</p><h2>{results.quiz.title || question.title}</h2></div>
+        <div><p className="eyebrow"><BrainCircuit size={17} />{survey ? '問卷／課後回饋' : '自訂測驗'}</p><h2>{results.quiz.title || question.title}</h2></div>
         <div className="custom-quiz-heading-actions">
           <span>{results.attempts.length}/{onlineCount} 人作答</span>
           <QuestionStopControl
@@ -171,22 +195,25 @@ export function CustomQuizResult({ anonymousEnabled, question, results, onlineCo
           <button aria-label="放大檢視測驗" className="icon-button" title="放大檢視測驗" type="button" onClick={openExpandedReview}><Maximize2 size={20} /></button>
         </div>
       </div>
+      {seconds !== null && <p className="muted">{seconds ? '剩餘 ' + formatSeconds(seconds) : '作答時間已結束'}</p>}
       <div className="quiz-result-stats">
         <div><strong>{results.items.length}</strong><span>題</span></div>
-        <div><strong>{average === null ? '—' : average.toFixed(1)}</strong><span>平均分數</span></div>
-        <div><strong>{grading.length}</strong><span>評分中</span></div>
+        {!survey && <>
+          <div><strong>{average === null ? '—' : average.toFixed(1)}</strong><span>平均分數</span></div>
+          <div><strong>{grading.length}</strong><span>評分中</span></div>
+        </>}
       </div>
-      <label className="show-answers-toggle">
+      {!survey && <label className="show-answers-toggle">
         <input checked={showAnswers} type="checkbox" onChange={(event) => setShowAnswers(event.target.checked)} />
         顯示正確答案，若 AI 錯判答案請自行更正
-      </label>
+      </label>}
       {error && <p className="error">{error}</p>}
       <div className="presenter-quiz-inline-review"><QuizAnswerEditor {...reviewProps} /></div>
       {grading.length > 0 && <p className="quiz-grading-note"><Clock3 size={16} />AI 正在背景評分，完成後會自動更新。</p>}
       <div className="quiz-attempt-list">
         {results.attempts.map((attempt, index) => (
           <article key={attempt.id}>
-            <div><strong>{anonymousEnabled ? `匿名學員 ${index + 1}` : attempt.participant_name}</strong><span>{attempt.status === 'graded' ? `${attempt.total_score}/${attempt.max_score}` : attempt.status === 'failed' ? '評分失敗' : '評分中'}</span></div>
+            <div><strong>{anonymousEnabled ? `匿名學員 ${index + 1}` : attempt.participant_name}</strong><span>{survey ? '已送出' : attempt.status === 'graded' ? `${attempt.total_score}/${attempt.max_score}` : attempt.status === 'failed' ? '評分失敗' : '評分中'}</span></div>
             {attempt.feedback?.zh_tw && <p>{attempt.feedback.zh_tw}</p>}
           </article>
         ))}
@@ -207,11 +234,11 @@ export function CustomQuizResult({ anonymousEnabled, question, results, onlineCo
                 </aside>
               )}
               <div className="custom-quiz-question-panel">
-                <h3>題目與正確答案</h3>
-                <label className="show-answers-toggle">
+                <h3>{survey ? '題目與回覆' : '題目與正確答案'}</h3>
+                {!survey && <label className="show-answers-toggle">
                   <input checked={showAnswers} type="checkbox" onChange={(event) => setShowAnswers(event.target.checked)} />
                   顯示正確答案，若 AI 錯判答案請自行更正
-                </label>
+                </label>}
                 {error && <p className="error">{error}</p>}
                 <QuizAnswerEditor {...reviewProps} />
               </div>

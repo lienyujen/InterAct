@@ -182,11 +182,31 @@ export function ParticipantPage() {
     void loadAll()
   }
 
+  const syncDeviceIdentity = useCallback((replacementId: unknown) => {
+    if (typeof replacementId !== 'string' || replacementId === participantId) return
+    if (localStorage.getItem(`interact_participant_${sessionId}`) === participantId) {
+      localStorage.setItem(`interact_participant_${sessionId}`, replacementId)
+    }
+    window.location.reload()
+  }, [participantId, sessionId])
+
+  useEffect(() => {
+    if (!isSupabaseConfigured || !participantId || !participantToken || !pageVisible) return
+    let active = true
+    void requireSupabase().functions.invoke('participant-action', {
+      body: { action: 'sync_device_identity', sessionId, participantId, participantToken },
+    }).then(({ data }) => {
+      if (active) syncDeviceIdentity(data?.replacementParticipantId)
+    })
+    return () => { active = false }
+  }, [pageVisible, participantId, participantToken, sessionId, syncDeviceIdentity])
+
   // Presence in the channel is live-only; this is what the report reads later.
   useEffect(() => {
     if (session?.status !== 'active' || !participant?.id || !participantToken) return
     return trackParticipantPresence({ sessionId, participantId: participant.id, participantToken,
       captureRevision: participantRevision.current.current,
+      onIdentityChange: syncDeviceIdentity,
       onParticipantState: (state, revision) => {
         if (state.session_id !== sessionId || handMutation.current || !participantRevision.current.accepts(revision)) return
         readCache.current.invalidate('participants')
@@ -194,7 +214,7 @@ export function ParticipantPage() {
         setParticipant(current => current ? { ...current, ...state } : current)
       },
     })
-  }, [participant?.id, participantToken, session?.status, sessionId])
+  }, [participant?.id, participantToken, session?.status, sessionId, syncDeviceIdentity])
   const localizedSummary = locale === 'en' ? sessionSummary?.translations?.en || sessionSummary : sessionSummary
   const participantName = participant?.name || localStorage.getItem(`interact_name_${sessionId}`) || ''
 
@@ -489,7 +509,7 @@ export function ParticipantPage() {
   }, [loadAll, liveSessionId, pageVisible, participantToken, question?.id, quizWaiting, quizLoadError])
 
   const audioWaiting = Boolean(question && ['pronunciation', 'oral_response'].includes(question.type)
-    && (audioBusy || audioResponse?.analysis_status === 'pending'))
+    && question.audio_ai_grading !== false && (audioBusy || audioResponse?.analysis_status === 'pending'))
   useEffect(() => {
     if (!pageVisible || !participantToken || !audioWaiting) return
     let active = true
@@ -572,6 +592,11 @@ export function ParticipantPage() {
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'participants', filter: `id=eq.${participantId}` }, (payload) => {
         const row = payload.new as Participant
         if (row?.id !== participantId || row.session_id !== sessionId) return
+        if (row.identity_separated && !participantRef.current?.identity_separated && participantToken) {
+          void supabase.functions.invoke('participant-action', {
+            body: { action: 'sync_device_identity', sessionId, participantId, participantToken },
+          }).then(({ data }) => syncDeviceIdentity(data?.replacementParticipantId))
+        }
         readCache.current.invalidate('participants')
         participantRevision.current.changed()
         setParticipant((current) => (current ? { ...current, ...row } : current))
@@ -600,7 +625,7 @@ export function ParticipantPage() {
     return () => {
       supabase.removeChannel(channel)
     }
-  }, [broadcastSync, loadAll, liveSessionId, participantId, refreshParticipantRow, scheduleLoad, sessionId])
+  }, [broadcastSync, loadAll, liveSessionId, participantId, participantToken, refreshParticipantRow, scheduleLoad, sessionId, syncDeviceIdentity])
 
   // Realtime is the fast path. A small, jittered probe recovers a missed
   // dispatch/switch event without reloading the whole lesson on every tick.
@@ -655,13 +680,15 @@ export function ParticipantPage() {
     messageSending.current = true
     setMessageBusy(true)
     try {
-      const { error: sendError } = await requireSupabase().from('messages').insert({
+      const send = requireSupabase().from('messages').insert({
         session_id: sessionId,
         participant_id: participant.id,
         participant_name: participant.name,
         content,
         anonymous_at_display: session?.anonymous_enabled ?? true,
       })
+      if (participantToken) send.setHeader('x-interact-participant-token', participantToken)
+      const { error: sendError } = await send
       if (sendError) throw sendError
       setMessage(current => current.trim() === content ? '' : current)
     } catch (err) {
@@ -707,7 +734,7 @@ export function ParticipantPage() {
         answer_text: isShortAnswer ? singleValue : null,
         round: question.answer_round,
       }).select('*').single()
-      if (question.target_participant_ids && participantToken) insert.setHeader('x-interact-participant-token', participantToken)
+      if (participantToken) insert.setHeader('x-interact-participant-token', participantToken)
       const { data, error: insertError } = await insert
       if (insertError) throw insertError
       readCache.current.invalidate('answers')
@@ -1127,7 +1154,7 @@ export function ParticipantPage() {
         <img alt={participantText(locale, 'imageAlt')} className="participant-image" src={screenshot.public_url} />
       )}
       {question?.type === 'camera_poll' ? <CameraPollResult question={question} locale={locale} /> : question?.type === 'custom_quiz' ? (quizData ? (
-        <ParticipantCustomQuiz data={quizData} busy={quizBusy} locale={locale} onRetry={retryCustomQuiz} onSubmit={submitCustomQuiz} />
+        <ParticipantCustomQuiz question={question} data={quizData} busy={quizBusy} locale={locale} onRetry={retryCustomQuiz} onSubmit={submitCustomQuiz} />
       ) : (
         <section className="panel participant-question quiz-loading-panel" aria-live="polite">
           <h2>{locale === 'en' ? 'Custom quiz' : '自訂測驗'}</h2>

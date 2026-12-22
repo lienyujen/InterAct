@@ -11,10 +11,11 @@ type Args = {
   participantId: string
   participantToken: string
   captureRevision?: () => number
+  onIdentityChange?: (participantId: string) => void
   onParticipantState?: (state: Partial<Participant>, revision: number) => void
 }
 
-export function trackParticipantPresence({ sessionId, participantId, participantToken, captureRevision, onParticipantState }: Args) {
+export function trackParticipantPresence({ sessionId, participantId, participantToken, captureRevision, onIdentityChange, onParticipantState }: Args) {
   let hiddenSince = document.visibilityState === 'hidden' ? Date.now() : 0
   let unreportedMs = 0
   let stopped = false
@@ -50,6 +51,7 @@ export function trackParticipantPresence({ sessionId, participantId, participant
       // Put it back rather than lose it, so a dropped beat does not understate
       // how long the student was away.
       if (error) unreportedMs += unfocusedMs
+      else if (!stopped && data?.replacementParticipantId) onIdentityChange?.(data.replacementParticipantId)
       else if (!stopped && data?.participantState?.id === participantId) onParticipantState?.(data.participantState, revision)
     } catch {
       unreportedMs += unfocusedMs

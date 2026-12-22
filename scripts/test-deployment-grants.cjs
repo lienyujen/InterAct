@@ -18,7 +18,7 @@ async function verify(missing) {
   const context = { exports: {}, require: () => ({}), window: { interactDesktop: {
     supabaseManagement: async request => {
       calls.push(request)
-      return { ok: true, body: JSON.stringify([{ tables: 6, buckets: 3, columns: 10, routines: 2, missing_grants: missing }]) }
+      return { ok: true, body: JSON.stringify([{ tables: 8, buckets: 4, columns: 13, routines: 2, missing_grants: missing }]) }
     },
   } } }
   vm.runInNewContext(code, context)

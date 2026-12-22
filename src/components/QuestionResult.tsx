@@ -37,6 +37,8 @@ type Props = {
   // Which upload is being marked right now, and how far a mark-everything run has got.
   fileBusyId: string
   gradeProgress: { done: number; total: number } | null
+  onGradeUploads: (questionId: string) => void
+  onGradeRecording: (questionId: string, responseId: string, score: number) => Promise<void>
   analysis: QuestionAnalysis | null
   analysisBusy: boolean
   analysisError: string
@@ -460,7 +462,7 @@ function UploadResults({
                     type="button"
                     onClick={() => {
                       if (window.interactDesktop?.openSubmissionReview) {
-                        void window.interactDesktop.openSubmissionReview(question.session_id, question.id)
+                        void window.interactDesktop.openSubmissionReview(question.session_id, question.id, preview.id)
                         return
                       }
                       const at = plates.findIndex((plate) => plate.url === preview.file_url)
@@ -495,6 +497,8 @@ function UploadResults({
                 </div>
                 <div className="file-list-actions">
                   {files.filter((file) => file.file_url).map((file, fileIndex) => (
+                    <span key={file.id}>
+                    {window.interactDesktop?.openSubmissionReview && <button className="ghost-button" type="button" onClick={() => void window.interactDesktop?.openSubmissionReview(question.session_id, question.id, file.id)} aria-label={'放大檢視第 ' + (fileIndex + 1) + ' 份檔案'}><Maximize2 size={15} /></button>}
                     <a
                       className="ghost-button"
                       href={downloadHref(file.file_url as string, file.name)}
@@ -504,6 +508,7 @@ function UploadResults({
                     >
                       <Download size={15} />下載{files.length > 1 ? ` ${fileIndex + 1}` : ''}
                     </a>
+                    </span>
                   ))}
                   {lead.analysis_status !== 'unsupported' && (
                     <button disabled={busy} type="button" onClick={() => onAnalyzeFile(lead.id)}>
@@ -941,6 +946,7 @@ export function QuestionResult(props: Props) {
           <div className="panel-heading">
             <h2>{question.type === 'drawing' ? <PencilLine size={20} /> : <FileUp size={20} />}{question.title}</h2>
             <span className="hotspot-heading-actions">
+              <button type="button" disabled={Boolean(props.gradeProgress || props.fileBusyId || props.analysisBusy) || !props.fileResponses.some(item => ['pending', 'failed'].includes(item.analysis_status))} onClick={() => props.onGradeUploads(question.id)}>{props.gradeProgress ? '批改中 ' + props.gradeProgress.done + '/' + props.gradeProgress.total : '一鍵批改未完成'}</button>
               {window.interactDesktop?.openSubmissionReview && props.fileResponses.some((item) => item.question_id === question.id) && (
                 <button
                   aria-label="放大檢視學生作答"
@@ -1056,9 +1062,7 @@ export function QuestionResult(props: Props) {
           </p>
         )}
         <p className="muted">已錄音 {answers.length} 人</p>
-        {question.status === 'active' ? (
-          <p className="muted">停止作答後會顯示個別 AI 評測與錄音播放器。</p>
-        ) : audioResponses.length ? (
+        {audioResponses.length ? (
           <div className="audio-result-list">
             {audioResponses.map((response, index) => {
               const result = response.analysis_json
@@ -1069,7 +1073,13 @@ export function QuestionResult(props: Props) {
                     {typeof response.score === 'number' && <span className="audio-result-score">{response.score} 分</span>}
                   </div>
                   {response.signed_url && <audio controls preload="metadata" src={response.signed_url} />}
-                  {response.analysis_status === 'success' && result ? (
+                  {question.audio_ai_grading === false ? (
+                    <form onSubmit={event => {
+                      event.preventDefault()
+                      const value = new FormData(event.currentTarget).get('score')
+                      if (typeof value === 'string' && value.trim()) void props.onGradeRecording(question.id, response.id, Number(value))
+                    }}><label>教師評分 <input name="score" type="number" min={0} max={100} required defaultValue={response.score ?? ''} /></label> <button type="submit">儲存分數</button></form>
+                  ) : response.analysis_status === 'success' && result ? (
                     <>
                       <p className="audio-feedback-summary">{result.summary}</p>
                       <div className="audio-analysis-grid">
