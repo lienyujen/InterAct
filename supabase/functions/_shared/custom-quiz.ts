@@ -50,8 +50,6 @@ const surveyGenerationSchema = {
     description: { type: 'string' },
     items: {
       type: 'array',
-      minItems: 1,
-      maxItems: 100,
       items: {
         type: 'object',
         properties: {
@@ -223,7 +221,7 @@ export async function generateCustomQuiz(input: {
   const requestPayload = {
     systemInstruction: {
       parts: [{
-        text: survey ? sourceInstruction
+        text: survey ? sourceInstruction + ' 只回傳 JSON。根物件包含 title、description、items。每題包含 type（multiple_choice、fill_blank 或 short_answer）、prompt_text、options、matrix_rows、allow_multiple、required、section。'
           : `你是 InterAct 的測驗設計助理。請根據教師提供的教材和出題方向準備課堂活動。${sourceInstruction} translation_en 一律提供忠實自然的英文版本。評分模式的選擇題 accepted_answers 只列出正確選項原文，填充題提供可接受答案，簡答題提供參考答案與評分準則。`,
       }],
     },
@@ -236,20 +234,25 @@ export async function generateCustomQuiz(input: {
     }],
   }
 
-  function requestBodyForModel() {
+  function requestBodyForModel(useSchema = true) {
     // The current Generate Content API accepts JSON Schema through
     // responseFormat for both Gemini 3.x and Gemini 2.5. responseSchema is a
     // different, restricted schema dialect and rejects JSON Schema keywords.
     const generationConfig = {
       thinkingConfig: geminiThinkingConfig('realtime'),
-      responseFormat: { text: { mimeType: 'APPLICATION_JSON', schema: survey ? surveyGenerationSchema : quizGenerationSchema } },
+      responseFormat: { text: {
+        mimeType: 'APPLICATION_JSON',
+        ...(useSchema ? { schema: survey ? surveyGenerationSchema : quizGenerationSchema } : {}),
+      } },
     }
     return JSON.stringify({ ...requestPayload, generationConfig })
   }
 
   const body = requestBodyForModel()
   let result = await requestQuizGeneration(apiKey, model, body, 1, survey ? 55_000 : 12_000)
-  if (!result.response && fallbackModel && fallbackModel !== model && (result.failureStatus === null || retryableStatus(result.failureStatus))) {
+  if (!result.response && survey && result.failureStatus === 400 && /schema.*constraint/i.test(result.failureMessage)) {
+    result = await requestQuizGeneration(apiKey, fallbackModel || model, requestBodyForModel(false), 1, 55_000)
+  } else if (!result.response && fallbackModel && fallbackModel !== model && (result.failureStatus === null || retryableStatus(result.failureStatus))) {
     console.warn(`Gemini quiz generation unavailable on ${model}; retrying with ${fallbackModel}.`)
     result = await requestQuizGeneration(apiKey, fallbackModel, body, 1, survey ? 55_000 : 18_000)
   }
