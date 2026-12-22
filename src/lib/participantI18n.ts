@@ -30,7 +30,7 @@ const messages = {
     learningReview: '學習整理', strengths: '本次掌握的重點', reviewMore: '可以再複習', sharedResources: '課堂文字與連結',
     attendee: '與會者', welcome: '歡迎加入', session: 'InterAct 場次', sendFeedback: '送出問題或回饋',
     messagePlaceholder: '送出後會即時出現在講者畫面，上限36個中文字或24個英文單字', limit: '上限 36 個中文字或 24 個英文單字',
-    used: '目前使用', send: '送出', questionEnded: '本題已結束。', answerClosed: '作答時間已結束。', answerSent: '答案已送出。', dragToSentence: '把上面的詞塊拖到下面排好', dragToOrder: '拖曳項目排出你認為的順序', dragToMatch: '拖曳右邊的答案，對齊左邊的題目', pinsLeft: '還可以點 {n} 次', pinsUsed: '已經點滿了，點自己的標記可以取消', answerCorrect: '答對了！', answerWrong: '答錯了，等老師公布正確答案。', timeLeft: '剩餘', submittedAnswer: '已送出答案：', interactiveQuestion: '互動題',
+    used: '目前使用', send: '送出', questionEnded: '本題已結束。', answerClosed: '作答時間已結束。', answerSent: '答案已送出。', dragToSentence: '把上面的詞塊拖到下面排好', dragToOrder: '拖曳項目排出你認為的順序', dragToMatch: '拖曳右邊的答案，對齊左邊的題目', pinsLeft: '還可以點 {n} 次', pinsUsed: '已經點滿了，點自己的標記可以取消', answerCorrect: '答對了！', answerWrong: '再接再厲', timeLeft: '剩餘', submittedAnswer: '已送出答案：', interactiveQuestion: '互動題',
     pinsLiveInstructions: "最多放 {n} 個圖釘。可拖曳移動，點圖釘可移除。",
     pinsLive: "圖釘會即時同步給老師",
     pinsLocked: "圖釘已鎖定",

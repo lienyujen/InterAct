@@ -36,7 +36,7 @@ export function Verdict({ correct, locale }: { correct: boolean; locale: Partici
   return (
     <p className={`participant-review-verdict${correct ? ' is-correct' : ' is-wrong'}`}>
       {correct ? <CheckCircle2 size={17} /> : <XCircle size={17} />}
-      {correct ? (english ? 'Correct' : '答對了') : (english ? 'Not quite' : '答錯了')}
+      {correct ? (english ? 'Correct' : '答對了') : (english ? 'Not quite' : '再接再厲')}
     </p>
   )
 }
