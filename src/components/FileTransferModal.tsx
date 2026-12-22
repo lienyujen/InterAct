@@ -161,7 +161,7 @@ export function FileTransferModal({
 
         {tab === 'share' ? (
           <div className="file-transfer-body">
-            <p className="muted">拖曳檔案到下方，或點選選擇檔案。上傳後學生端會立刻出現檔名與下載連結。</p>
+            <p className="muted">勾選「可下載」後，學生端才會顯示下載連結。</p>
             <div
               className={`file-dropzone${dragging ? ' is-dragging' : ''}`}
               role="button"
@@ -187,18 +187,19 @@ export function FileTransferModal({
               }}
             />
 
-            <h3>已分享 <span>{sharedFiles.length}</span></h3>
+            <h3>分享檔案列表 <span>{sharedFiles.length}</span></h3>
             {sharedFiles.length ? (
               <ul className="file-list">
                 {sharedFiles.map((file) => (
                   <li key={file.id}>
                     <div className="file-list-meta">
-                      <label>
+                      <label className="file-download-option">
                         <input type="checkbox" checked={file.downloadable === true} disabled={busy}
                           onChange={event => {
                             const downloadable = event.target.checked
                             void guard(() => onSetSharedFileDownload(file.id, downloadable))
-                          }} /> 可下載
+                          }} />
+                        <span>可下載</span>
                       </label>
                       <strong>{file.name}</strong>
                       <span className="muted">{formatSize(file.file_size)}</span>
@@ -237,7 +238,6 @@ export function FileTransferModal({
           </div>
         ) : (
           <div className="file-transfer-body">
-            {collectQuestion && <button type="button" disabled={gradingUploads || !!fileBusyId || !fileResponses.some(item => ['pending', 'failed'].includes(item.analysis_status))} onClick={() => void guard(() => onGradeUploads(collectQuestion.id))}>{gradingUploads ? '批改中…' : '一鍵批改未完成'}</button>}
             <p className="muted">派送後學生端會出現上傳按鈕，可傳文件與圖片，手機、平板還能直接拍照。收到後可逐份或一鍵批改。</p>
             <label>
               題目（選填）
@@ -265,6 +265,7 @@ export function FileTransferModal({
                   <LoaderCircle size={16} />重新整理
                 </button>
               )}
+              {collectQuestion && <button type="button" disabled={gradingUploads || !!fileBusyId || !fileResponses.some(item => ['pending', 'failed'].includes(item.analysis_status))} onClick={() => void guard(() => onGradeUploads(collectQuestion.id))}>{gradingUploads ? '批改中…' : '一鍵批改'}</button>}
             </div>
 
             {collectQuestion && (

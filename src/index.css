@@ -2060,35 +2060,54 @@ h2 {
   gap: 9px;
 }
 
-.quiz-choice-list label {
+.quiz-choice-option {
   align-items: center;
   border: 1px solid var(--border);
   border-radius: 13px;
+  display: flex;
+  gap: 8px;
+  padding: 8px 12px;
+}
+
+.quiz-choice-option label {
+  align-items: center;
   cursor: pointer;
   display: flex;
-  gap: 10px;
-  padding: 12px 14px;
+  flex: 1;
+  gap: 7px;
+  min-width: 0;
+  padding-block: 4px;
 }
 
-.quiz-choice-list input[type='radio'] {
+.quiz-choice-option label input:is([type='radio'], [type='checkbox']) {
   accent-color: var(--primary);
-  flex: 0 0 20px;
-  height: 20px;
-  min-height: 20px;
+  flex: none;
+  font: inherit;
+  height: 1em;
+  min-height: 0;
   margin: 0;
   padding: 0;
-  width: 20px;
+  width: 1em;
 }
 
-.quiz-choice-list label > span {
-  flex: 1 1 auto;
+.quiz-choice-option label > span {
   line-height: 1.45;
   min-width: 0;
 }
 
-.quiz-choice-list label.selected {
+.quiz-choice-option.selected {
   background: var(--primary-soft);
   border-color: var(--primary);
+}
+
+.quiz-choice-option.has-other label {
+  flex: none;
+  max-width: 55%;
+}
+
+.quiz-other-input {
+  flex: 1;
+  min-width: 0;
 }
 
 .option-edit-row {
@@ -4137,6 +4156,24 @@ h2 {
   overflow-wrap: anywhere;
 }
 
+.file-download-option {
+  align-items: center;
+  align-self: flex-start;
+  display: inline-flex;
+  gap: 0.35em;
+}
+
+.file-download-option input[type="checkbox"] {
+  accent-color: var(--primary);
+  flex: none;
+  font: inherit;
+  width: 1em;
+  height: 1em;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+}
+
 .file-list-actions {
   display: flex;
   flex-wrap: wrap;
@@ -6048,6 +6085,13 @@ h2 {
 
 .upload-summary-row p {
   margin: 0;
+}
+
+.upload-summary-actions {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 /* 拖曳排序 (SortableJS). One list serves 排序題 and 配對題 alike: ordering drags
    the items themselves, matching keeps the prompts still on the left and drags

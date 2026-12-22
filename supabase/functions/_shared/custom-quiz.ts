@@ -1,4 +1,5 @@
 import { callAiJson, geminiModels, geminiThinkingConfig, errorDetail } from './ai.ts'
+import { surveyOtherOption } from './survey-options.ts'
 import { getAdminClient } from './supabase.ts'
 
 type RequestedType = 'random' | 'multiple_choice' | 'fill_blank' | 'short_answer'
@@ -316,7 +317,7 @@ export async function generateCustomQuiz(input: {
         required: item.required !== false,
         section: typeof item.section === 'string' ? item.section.trim().slice(0, 500) : '',
         matrix_rows: matrixRows,
-        other_option: options.find(option => /^(?:其他|other)\s*[（(](?:請說明|請填寫|please specify|specify)[）)]/i.test(option)) || null,
+        other_option: surveyOtherOption(options) || null,
       } : null,
       translations: {
         en: {

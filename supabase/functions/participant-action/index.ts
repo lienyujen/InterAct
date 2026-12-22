@@ -1,5 +1,6 @@
 import { corsHeaders, jsonResponse, errorDetail } from '../_shared/ai.ts'
 import { analyzeAudioResponse, removeRecording } from '../_shared/audio-analysis.ts'
+import { surveyOtherNeedsText, surveyOtherOption } from '../_shared/survey-options.ts'
 import { gradeCustomQuizAttempt } from '../_shared/custom-quiz.ts'
 import { getAdminClient, hashParticipantToken } from '../_shared/supabase.ts'
 import { attachBoardUrls, BOARD_BUCKET, boardStoragePrefix } from '../_shared/board.ts'
@@ -322,14 +323,15 @@ Deno.serve(async (req) => {
             return jsonResponse({ message: `請完成第 ${item.position} 題的有效選項。` }, 400)
           }
         }
-        const requiresExplanation = surveyDetails?.other_option && values.includes(surveyDetails.other_option)
-        if (requiresExplanation && !submitted.answerText) {
+        const other = quiz.graded === false && choice && !matrixRows.length ? surveyOtherOption(item.options, surveyDetails?.other_option) : undefined
+        const selectedOther = other !== undefined && values.includes(other)
+        if (selectedOther && surveyOtherNeedsText(other) && !submitted.answerText) {
           return jsonResponse({ message: `請說明第 ${item.position} 題選擇的「其他」。` }, 400)
         }
         responses.push({
           attempt_id: attemptId,
           item_id: item.id,
-          answer_text: !choice || requiresExplanation ? submitted.answerText : null,
+          answer_text: !choice || selectedOther ? submitted.answerText || null : null,
           answer_values: choice ? values : null,
         })
       }

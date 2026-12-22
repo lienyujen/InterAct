@@ -146,6 +146,7 @@ export function ParticipantQuestionView({ question, answer, audioBusy, audioResp
           {...hotspotCredentials}
           key={question.id}
           active={acceptingAnswers && Boolean(sessionActive)}
+          paused={question.hotspot_pins_paused === true}
           imageUrl={imageUrl}
           limit={question.max_pins || 1}
           locale={locale}

@@ -1455,6 +1455,7 @@ grant execute on function public.publish_written_question(uuid, uuid, text, text
 notify pgrst, 'reload schema';
 
 alter table public.questions add column if not exists target_participant_ids uuid[];
+alter table public.questions add column if not exists hotspot_pins_paused boolean not null default false;
 
 create schema if not exists interact_private;
 grant usage on schema interact_private to anon, authenticated;
@@ -1551,6 +1552,7 @@ begin
   if not found then raise exception '找不到題目。'; end if;
   if source.type='camera_poll' then raise exception '相機作答請重新拍攝。'; end if;
   q:=source;
+  q.hotspot_pins_paused:=false;
   q.id:=gen_random_uuid(); q.repeat_request_id:=request_id;
   q.repeat_root_id:=coalesce(source.repeat_root_id,source.id);
   select coalesce(max(greatest(repeat_number,answer_round)),1)+1 into q.repeat_number from public.questions
@@ -1816,7 +1818,7 @@ begin
   -- Writers can share this lock with each other. Stopping the question waits
   -- for accepted edits, then archives that exact snapshot in the same transaction.
   select * into q from public.questions where id = target_question and session_id = target_session for share;
-  if not found or not q.hotspot_live or q.status <> 'active'
+  if not found or not q.hotspot_live or q.status <> 'active' or q.hotspot_pins_paused
     or (q.target_participant_ids is not null and not (actor = any(q.target_participant_ids)))
     or (q.answer_seconds is not null and q.started_at is not null
         and clock_timestamp() > q.started_at + make_interval(secs => q.answer_seconds + 3))

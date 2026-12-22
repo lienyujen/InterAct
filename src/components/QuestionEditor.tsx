@@ -329,7 +329,7 @@ export function QuestionEditor({ error, open, previewUrl, groupRoster, onCancel,
               <span>允許多選</span>
             </label>
             <div className="panel-heading">
-              <h2>選項</h2>
+              <h2>選項{(type === 'poll' || type === 'multiple_choice') && <small className="muted">（未填自動判讀）</small>}</h2>
               <button className="ghost-button icon-button" type="button" onClick={() => {
                 setOptionsEdited(true)
                 setOptions((current) => [...current, String.fromCharCode(65 + current.length)])

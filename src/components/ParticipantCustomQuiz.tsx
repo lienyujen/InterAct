@@ -3,6 +3,7 @@ import type { FormEvent } from 'react'
 import { CheckCircle2, Clock3, RefreshCw, Send } from 'lucide-react'
 import type { ParticipantLocale } from '../lib/participantI18n'
 import { answerDeadline, formatSeconds, useSecondsLeft } from '../lib/questionTiming'
+import { surveyOtherNeedsText, surveyOtherOption } from '../../supabase/functions/_shared/survey-options'
 import type { ParticipantQuizData, Question } from '../types'
 
 export type QuizSubmission = Array<{ itemId: string; answerText?: string; answerValues?: string[]; matrixValues?: string[] }>
@@ -40,7 +41,8 @@ export function ParticipantCustomQuiz({ data, question, busy, locale, onRetry, o
       if (details?.required === false && !selections.some(Boolean)) return true
       return rows.every((_, index) => Boolean(selections[index]))
     }
-    if (details?.other_option && choiceAnswers[item.id]?.includes(details.other_option) && !textAnswers[item.id]?.trim()) return false
+    const other = survey && item.type === 'multiple_choice' ? surveyOtherOption(item.options, details?.other_option) : undefined
+    if (other && surveyOtherNeedsText(other) && choiceAnswers[item.id]?.includes(other) && !textAnswers[item.id]?.trim()) return false
     return details?.required === false || (item.type === 'multiple_choice'
       ? Boolean(choiceAnswers[item.id]?.length)
       : Boolean(textAnswers[item.id]?.trim()))
@@ -105,6 +107,7 @@ export function ParticipantCustomQuiz({ data, question, busy, locale, onRetry, o
           const options = translation?.options?.length === item.options.length ? translation.options : item.options
           const details = survey ? item.survey_details : null
           const rows = details?.matrix_rows || []
+          const other = survey && item.type === 'multiple_choice' && !rows.length ? surveyOtherOption(item.options, details?.other_option) : undefined
           return (
             <Fragment key={item.id}>
               {details?.section && <h3 className="survey-section">{details.section}</h3>}
@@ -145,27 +148,32 @@ export function ParticipantCustomQuiz({ data, question, busy, locale, onRetry, o
                   {item.options.map((option, optionIndex) => {
                     const selected = choiceAnswers[item.id] || []
                     const checked = selected.includes(option)
+                    const isOther = option === other
+                    function changeChoice() {
+                      const next = item.allow_multiple
+                        ? checked ? selected.filter(value => value !== option) : [...selected, option]
+                        : [option]
+                      setChoiceAnswers(current => ({ ...current, [item.id]: next }))
+                      if (other && !next.includes(other)) setTextAnswers(current => ({ ...current, [item.id]: '' }))
+                    }
                     return (
-                      <label className={checked ? 'selected' : ''} key={option}>
-                        <input checked={checked} name={item.id} type={item.allow_multiple ? 'checkbox' : 'radio'} value={option}
-                          onChange={() => setChoiceAnswers(current => {
-                            const choices = current[item.id] || []
-                            const next = item.allow_multiple
-                              ? choices.includes(option) ? choices.filter(value => value !== option) : [...choices, option]
-                              : [option]
-                            return { ...current, [item.id]: next }
-                          })} />
-                        <span>{options[optionIndex]}</span>
-                      </label>
+                      <div className={`quiz-choice-option${checked ? ' selected' : ''}${isOther ? ' has-other' : ''}`} key={option}>
+                        <label>
+                          <input checked={checked} name={item.id} type={item.allow_multiple ? 'checkbox' : 'radio'} value={option}
+                            onChange={changeChoice} />
+                          <span>{options[optionIndex]}</span>
+                        </label>
+                        {isOther && <input className="quiz-other-input" type="text" value={textAnswers[item.id] || ''} maxLength={4000}
+                          aria-label={english ? 'Please specify other' : '請說明其他'}
+                          placeholder={english ? 'Please specify' : '請說明'}
+                          onChange={event => {
+                            const value = event.target.value
+                            setTextAnswers(current => ({ ...current, [item.id]: value }))
+                            if (value.trim() && !checked) changeChoice()
+                          }} />}
+                      </div>
                     )
                   })}
-                  {details?.other_option && choiceAnswers[item.id]?.includes(details.other_option) && (
-                    <label>
-                      <span>{english ? 'Please specify' : '請說明'}</span>
-                      <input value={textAnswers[item.id] || ''} maxLength={4000}
-                        onChange={event => setTextAnswers(current => ({ ...current, [item.id]: event.target.value }))} />
-                    </label>
-                  )}
                 </div>
               ) : item.type === 'fill_blank' ? (
                 <input value={textAnswers[item.id] || ''} onChange={(event) => setTextAnswers((current) => ({ ...current, [item.id]: event.target.value }))} placeholder={english ? 'Enter your answer' : '請輸入答案'} />

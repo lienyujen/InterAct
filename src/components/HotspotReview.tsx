@@ -9,7 +9,7 @@ import { requireSupabase } from '../lib/supabase'
 
 type Scores = Array<{ participant_id: string; hits: number }>
 type HotspotResult = {
-  question: { id: string; title: string; prompt_text: string | null; max_pins: number | null; status?: string; hotspot_live?: boolean }
+  question: { id: string; title: string; prompt_text: string | null; max_pins: number | null; status?: string; hotspot_live?: boolean; hotspot_pins_paused?: boolean }
   answers: Array<{ participant_id: string; participant_name: string; answer_values: string[] | null; device_number?: number }>
   imageUrl: string | null
   anonymousEnabled?: boolean
@@ -29,11 +29,11 @@ export function HotspotReview({ sessionId, questionId, anonymousEnabled, onClose
   const [busy, setBusy] = useState(false)
   const [pending, setPending] = useState<{ id: string; area: HotspotArea } | null>(null)
 
-  const request = useCallback(async (action: string, requestedAreas?: HotspotArea[], stageId?: string) => {
+  const request = useCallback(async (action: string, requestedAreas?: HotspotArea[], stageId?: string, paused?: boolean) => {
     const presenterToken = getPresenterToken(sessionId)
     if (!presenterToken) throw new Error('找不到講者權限，請重新開啟檢視。')
     const { data, error } = await requireSupabase().functions.invoke('presenter-action', {
-      body: { action, sessionId, presenterToken, questionId, areas: requestedAreas, stageId },
+      body: { action, sessionId, presenterToken, questionId, areas: requestedAreas, stageId, paused },
     })
     if (error) throw new Error(await edgeFunctionErrorMessage(error, '無法更新圖上點選。'))
     if (!data) throw new Error('無法更新圖上點選。')
@@ -84,7 +84,8 @@ export function HotspotReview({ sessionId, questionId, anonymousEnabled, onClose
     label: pinLabel(displayName(entry), hiddenNames, index),
     color: pinColor(entry.participant_id),
   })))
-  const locked = result?.question.status === 'stopped'
+  const ended = result?.question.status === 'stopped'
+  const paused = result?.question.hotspot_pins_paused === true
   const live = Boolean(result?.question.hotspot_live)
   const stageLimit = 10
   const saved = result?.scorecard
@@ -99,7 +100,7 @@ export function HotspotReview({ sessionId, questionId, anonymousEnabled, onClose
     if (stage) setPending(stage)
     try {
       if (stage) await request('award_hotspot_stage', [stage.area], stage.id)
-      else await request('stop_question')
+      else await request('set_hotspot_pins_paused', undefined, undefined, !paused)
       await load()
       setPending(null)
     } catch (error) {
@@ -128,8 +129,8 @@ export function HotspotReview({ sessionId, questionId, anonymousEnabled, onClose
         {loadFailed && <div role="alert" className="error">無法載入圖上點選。 <button type="button" onClick={() => refreshResult.current?.()}>重試</button></div>}
         {actionError && <p role="alert" className="error">{actionError}</p>}
         {!result && !loadFailed && <p className="muted">正在載入截圖與作答…</p>}
-        {result && <p className="muted">{`${live && !locked ? '即時作答' : '已作答'} ${answers.length} 人 · 共 ${pins.length} 個圖釘`}</p>}
-        {live && result?.question.status === 'active' && <button disabled={busy} type="button" onClick={() => void run()}>鎖定圖釘</button>}
+        {result && <p className="muted">{`${live && !ended ? (paused ? '圖釘已鎖定' : '即時作答') : '已作答'} ${answers.length} 人 · 共 ${pins.length} 個圖釘`}</p>}
+        {live && result?.question.status === 'active' && <button disabled={busy} type="button" onClick={() => void run()}>{paused ? '釋放圖釘' : '鎖定圖釘'}</button>}
         {live && <p className="muted">{saved?.legacy ? '本題計分已確認。' : '拖曳框選即加分，每人每區 2 分。第二區起只計前次框選後新增的圖釘。'} {visibleAreas.length}/{stageLimit}</p>}
         {pending && !busy && <button type="button" onClick={() => void run(pending)}>重試這次框選</button>}
       </div>

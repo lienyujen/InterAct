@@ -1587,6 +1587,19 @@ Deno.serve(async (req) => {
     // Everything the enlarged 圖上點選 window draws. It runs in its own
     // BrowserWindow with no presenter page under it, so it fetches its own copy
     // rather than being handed one.
+    if (action === 'set_hotspot_pins_paused') {
+      if (!validUuid(input.questionId) || typeof input.paused !== 'boolean') {
+        return jsonResponse({ message: '圖釘鎖定設定不正確。' }, 400)
+      }
+      const { data, error } = await supabase.from('questions')
+        .update({ hotspot_pins_paused: input.paused }).eq('session_id', sessionId)
+        .eq('id', input.questionId).eq('hotspot_live', true).eq('status', 'active')
+        .select('hotspot_pins_paused').maybeSingle()
+      if (error) throw error
+      if (!data) return jsonResponse({ message: '目前無法切換圖釘鎖定。' }, 409)
+      return jsonResponse({ paused: data.hotspot_pins_paused })
+    }
+
     if (action === 'award_hotspot_stage') {
       const areas = hotspotAreas(input.areas, 1)
       if (!validUuid(input.questionId) || !validUuid(input.stageId) || !areas) return jsonResponse({ message: '正解區域格式不正確。' }, 400)
@@ -1604,7 +1617,7 @@ Deno.serve(async (req) => {
       if (!validUuid(questionId)) return jsonResponse({ message: '題目資料格式不正確。' }, 400)
       const { data: question, error: questionError } = await supabase
         .from('questions')
-        .select('id, type, title, prompt_text, max_pins, answer_round, screenshot_id, status, hotspot_live, sessions!questions_session_id_fkey!inner(anonymous_enabled)')
+        .select('id, type, title, prompt_text, max_pins, answer_round, screenshot_id, status, hotspot_live, hotspot_pins_paused, sessions!questions_session_id_fkey!inner(anonymous_enabled)')
         .eq('id', questionId).eq('session_id', sessionId).maybeSingle()
       if (questionError) throw questionError
       if (!question || question.type !== 'hotspot') return jsonResponse({ message: '這一題不是圖上點選。' }, 404)

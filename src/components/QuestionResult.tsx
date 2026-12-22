@@ -345,8 +345,8 @@ function SubmissionViewer({ plates, index, onClose, onMove }: {
 // One row per student, not per file: an essay photographed as three pages is
 // one answer, and the marker treats it that way too.
 function UploadResults({
-  anonymousEnabled, fileBusyId, fileResponses, question, onAnalyzeFile,
-}: Pick<Props, 'anonymousEnabled' | 'fileBusyId' | 'fileResponses' | 'onAnalyzeFile'> & { question: Question }) {
+  anonymousEnabled, fileBusyId, fileResponses, question, onAnalyzeFile, onGradeUploads, gradeProgress, analysisBusy,
+}: Pick<Props, 'anonymousEnabled' | 'fileBusyId' | 'fileResponses' | 'onAnalyzeFile' | 'onGradeUploads' | 'gradeProgress' | 'analysisBusy'> & { question: Question }) {
   const [expanded, setExpanded] = useState('')
 
   const submissions = useMemo(() => {
@@ -438,10 +438,17 @@ function UploadResults({
     <>
       <div className="upload-summary-row">
         <p className="muted">{drawn ? '已作答' : '已上傳'} {submissions.length} 人 · 已批改 {marked} 人</p>
-        <button className="ghost-button" disabled={zipping} type="button" onClick={() => void downloadAll()}>
-          {zipping ? <LoaderCircle className="spin" size={15} /> : <Download size={15} />}
-          {zipping ? `打包中 ${zipDone} / ${totalFiles}` : `下載全部（${totalFiles} 個檔案）`}
-        </button>
+        <div className="upload-summary-actions">
+          <button className="ghost-button" disabled={zipping || !totalFiles} type="button" onClick={() => void downloadAll()}>
+            {zipping ? <LoaderCircle className="spin" size={15} /> : <Download size={15} />}
+            {zipping ? `打包中 ${zipDone} / ${totalFiles}` : `下載全部（${totalFiles} 個檔案）`}
+          </button>
+          <button type="button"
+            disabled={Boolean(gradeProgress || fileBusyId || analysisBusy) || !fileResponses.some(item => ['pending', 'failed'].includes(item.analysis_status))}
+            onClick={() => onGradeUploads(question.id)}>
+            {gradeProgress ? `批改中 ${gradeProgress.done}/${gradeProgress.total}` : '一鍵批改'}
+          </button>
+        </div>
       </div>
       {zipError && <p className="error">{zipError}</p>}
       <ul className="file-list upload-answer-list">
@@ -946,7 +953,6 @@ export function QuestionResult(props: Props) {
           <div className="panel-heading">
             <h2>{question.type === 'drawing' ? <PencilLine size={20} /> : <FileUp size={20} />}{question.title}</h2>
             <span className="hotspot-heading-actions">
-              <button type="button" disabled={Boolean(props.gradeProgress || props.fileBusyId || props.analysisBusy) || !props.fileResponses.some(item => ['pending', 'failed'].includes(item.analysis_status))} onClick={() => props.onGradeUploads(question.id)}>{props.gradeProgress ? '批改中 ' + props.gradeProgress.done + '/' + props.gradeProgress.total : '一鍵批改未完成'}</button>
               {window.interactDesktop?.openSubmissionReview && props.fileResponses.some((item) => item.question_id === question.id) && (
                 <button
                   aria-label="放大檢視學生作答"
@@ -968,6 +974,9 @@ export function QuestionResult(props: Props) {
             fileResponses={props.fileResponses}
             question={question}
             onAnalyzeFile={props.onAnalyzeFile}
+            onGradeUploads={props.onGradeUploads}
+            gradeProgress={props.gradeProgress}
+            analysisBusy={props.analysisBusy}
           />
         </section>
         <AiAnalysisPanel {...props} />

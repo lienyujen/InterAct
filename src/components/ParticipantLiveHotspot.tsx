@@ -6,6 +6,7 @@ import { requireSupabase } from '../lib/supabase'
 
 type Props = {
   active: boolean
+  paused: boolean
   archivedPins?: string[] | null
   imageUrl: string
   limit: number
@@ -16,13 +17,12 @@ type Props = {
   participantToken: string
 }
 
-export function ParticipantLiveHotspot({ active, archivedPins, imageUrl, limit, locale, sessionId, questionId, participantId, participantToken }: Props) {
+export function ParticipantLiveHotspot({ active, paused, archivedPins, imageUrl, limit, locale, sessionId, questionId, participantId, participantToken }: Props) {
   const [pins, setPins] = useState<HotspotPoint[]>([])
   const [loaded, setLoaded] = useState(false)
   const [loadingAttempt, setLoadingAttempt] = useState(0)
   const [failed, setFailed] = useState(false)
   const [syncing, setSyncing] = useState(false)
-  const [locked, setLocked] = useState(false)
   const pending = useRef<HotspotPoint[] | null>(null)
   const saved = useRef<HotspotPoint[]>([])
   const current = useRef<HotspotPoint[]>([])
@@ -48,6 +48,14 @@ export function ParticipantLiveHotspot({ active, archivedPins, imageUrl, limit, 
     return () => { cancelled = true }
   }, [sessionId, questionId, participantId, participantToken, loadingAttempt])
 
+  useEffect(() => {
+    if (!paused) return
+    pending.current = null
+    current.current = saved.current
+    setPins(saved.current)
+    setFailed(false)
+  }, [paused])
+
   // Save the most recent positions immediately. A second gesture during that
   // request can queue a follow-up without an old response undoing a newer edit.
   async function sync() {
@@ -71,10 +79,13 @@ export function ParticipantLiveHotspot({ active, archivedPins, imageUrl, limit, 
           pending.current = null
           current.current = saved.current
           setPins(saved.current)
-          setLocked(true)
           break
         }
         saved.current = next
+        if (!pending.current) {
+          current.current = next
+          setPins(next)
+        }
       }
     } finally {
       sending.current = false
@@ -82,7 +93,7 @@ export function ParticipantLiveHotspot({ active, archivedPins, imageUrl, limit, 
     }
   }
 
-  const editable = active && loaded && !locked
+  const editable = active && loaded && !paused
   const visiblePins = archivedPins ? parsePins(archivedPins) : pins
   const update = (next: HotspotPoint[]) => {
     current.current = next
@@ -107,7 +118,7 @@ export function ParticipantLiveHotspot({ active, archivedPins, imageUrl, limit, 
         <div aria-live="polite">
           {editable && <p className="muted">{participantText(locale, 'pinsLiveInstructions').replace('{n}', String(limit))}</p>}
           <span className={failed ? 'error' : 'muted'}>
-            {participantText(locale, failed ? 'pinsSyncFailed' : !active || locked ? 'pinsLocked' : syncing || !loaded ? 'pinsSyncing' : 'pinsLive')}
+            {participantText(locale, !active || paused ? 'pinsLocked' : failed ? 'pinsSyncFailed' : syncing || !loaded ? 'pinsSyncing' : 'pinsLive')}
           </span>
         </div>
         {failed && (editable || !loaded) && <button type="button" onClick={() => {
