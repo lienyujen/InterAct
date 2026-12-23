@@ -131,15 +131,18 @@ jobs:
       - name: Verify the schema's dollar-quoted blocks
         shell: bash
         run: |
-          stray=$(grep -nE '[$]' supabase/schema.sql | grep -vE '[$][$]|[$][a-zA-Z_][a-zA-Z0-9_]*[$]' || true)
+          # Dollar signs inside SQL string literals, including regex anchors,
+          # are unrelated to the delimiters of the surrounding SQL blocks.
+          unquoted=$(sed -E "s/'([^']|'')*'//g" supabase/schema.sql)
+          stray=$(printf '%s\n' "$unquoted" | grep -nE '[$]' | grep -vE '[$][$]|[$][a-zA-Z_][a-zA-Z0-9_]*[$]' || true)
           if [ -n "$stray" ]; then
             echo "::error::schema.sql has a malformed dollar-quote delimiter."
             echo "$stray"
             exit 1
           fi
           fail=0
-          for tag in $(grep -oE '[$][$]|[$][a-zA-Z_][a-zA-Z0-9_]*[$]' supabase/schema.sql | sort -u); do
-            n=$(grep -oF "$tag" supabase/schema.sql | wc -l)
+          for tag in $(printf '%s\n' "$unquoted" | grep -oE '[$][$]|[$][a-zA-Z_][a-zA-Z0-9_]*[$]' | sort -u); do
+            n=$(printf '%s\n' "$unquoted" | grep -oF "$tag" | wc -l)
             if [ $((n % 2)) -ne 0 ]; then
               echo "::error::schema.sql: $tag appears $n times, so a block is left open."
               fail=1
