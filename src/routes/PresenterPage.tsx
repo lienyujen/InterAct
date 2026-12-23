@@ -116,9 +116,7 @@ export function PresenterPage() {
   const [settingsError, setSettingsError] = useState('')
   const [captionError, setCaptionError] = useState('')
   const [microphones, setMicrophones] = useState<MediaDeviceInfo[]>([])
-  const [cameras, setCameras] = useState<MediaDeviceInfo[]>([])
   const [selectedMicrophoneId, setSelectedMicrophoneId] = useState(() => localStorage.getItem('interact:caption-microphone') || '')
-  const [selectedCameraId, setSelectedCameraId] = useState(() => localStorage.getItem('interact:camera-device') || '')
   const [cameraPollRequest, setCameraPollRequest] = useState<DispatchRequest | null>(null)
   const [cameraPollResult, setCameraPollResult] = useState<CameraPollResultData | null>(null)
   const [cameraPollError, setCameraPollError] = useState('')
@@ -528,43 +526,37 @@ export function PresenterPage() {
     }
   }, [sessionId])
 
-  const refreshMediaDevices = useCallback(async () => {
+  const refreshMicrophones = useCallback(async () => {
     setSettingsError('')
-    const attempts = await Promise.allSettled([
-      navigator.mediaDevices.getUserMedia({ audio: true }),
-      navigator.mediaDevices.getUserMedia({ video: true }),
-    ])
-    attempts.forEach((attempt) => { if (attempt.status === 'fulfilled') attempt.value.getTracks().forEach((track) => track.stop()) })
     try {
-      const devices = (await navigator.mediaDevices.enumerateDevices()).filter((device) => device.kind === 'audioinput')
-      setMicrophones(devices)
-      const videoDevices = (await navigator.mediaDevices.enumerateDevices()).filter((device) => device.kind === 'videoinput')
-      setCameras(videoDevices)
-      if (selectedMicrophoneId && !devices.some((device) => device.deviceId === selectedMicrophoneId)) {
-        setSelectedMicrophoneId('')
-        localStorage.removeItem('interact:caption-microphone')
-      }
-      if (selectedCameraId && !videoDevices.some((device) => device.deviceId === selectedCameraId)) {
-        setSelectedCameraId('')
-        localStorage.removeItem('interact:camera-device')
-      }
-      if (attempts.every((attempt) => attempt.status === 'rejected')) setSettingsError('無法讀取麥克風與相機，請檢查系統權限。')
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      stream.getTracks().forEach(track => track.stop())
     } catch (error) {
       setSettingsError(microphoneErrorMessage(error))
     }
-  }, [selectedCameraId, selectedMicrophoneId])
+    try {
+      const devices = (await navigator.mediaDevices.enumerateDevices()).filter(device => device.kind === 'audioinput')
+      setMicrophones(devices)
+      if (selectedMicrophoneId && !devices.some(device => device.deviceId === selectedMicrophoneId)) {
+        setSelectedMicrophoneId('')
+        localStorage.removeItem('interact:caption-microphone')
+      }
+    } catch (error) {
+      setSettingsError(microphoneErrorMessage(error))
+    }
+  }, [selectedMicrophoneId])
 
   useEffect(() => {
     if (!settingsOpen) return
-    const handleDeviceChange = () => void refreshMediaDevices()
+    const handleDeviceChange = () => void refreshMicrophones()
     navigator.mediaDevices.addEventListener('devicechange', handleDeviceChange)
     return () => navigator.mediaDevices.removeEventListener('devicechange', handleDeviceChange)
-  }, [refreshMediaDevices, settingsOpen])
+  }, [refreshMicrophones, settingsOpen])
 
   function openPresenterSettings() {
     setSettingsError('')
     setSettingsOpen(true)
-    void refreshMediaDevices()
+    void refreshMicrophones()
   }
 
   useEffect(() => {
@@ -874,7 +866,7 @@ export function PresenterPage() {
     await updateSession({ captions_enabled: !session.captions_enabled })
   }
 
-  async function savePresenterSettings(settings: PresenterCaptionSettings, microphoneId: string, cameraId: string) {
+  async function savePresenterSettings(settings: PresenterCaptionSettings, microphoneId: string) {
     if (!session) return
     const presenterToken = getPresenterToken(session.id)
     if (!presenterToken) {
@@ -908,11 +900,8 @@ export function PresenterPage() {
       const nextSession = data.session as Session
       setSession(nextSession)
       setSelectedMicrophoneId(microphoneId)
-      setSelectedCameraId(cameraId)
       if (microphoneId) localStorage.setItem('interact:caption-microphone', microphoneId)
       else localStorage.removeItem('interact:caption-microphone')
-      if (cameraId) localStorage.setItem('interact:camera-device', cameraId)
-      else localStorage.removeItem('interact:camera-device')
       setSettingsOpen(false)
       if (captionsWereActive) {
         await startCourseRecording(nextSession, microphoneId)
@@ -2366,7 +2355,7 @@ export function PresenterPage() {
       />
       <CameraPollCaptureModal
         busy={busy}
-        cameraId={selectedCameraId}
+        cameraId={localStorage.getItem('interact:camera-device') || ''}
         error={cameraPollError}
         gestureMap={cameraPollRequest?.cameraGestureMap || []}
         open={Boolean(cameraPollRequest) && !window.interactDesktop}
@@ -2414,16 +2403,14 @@ export function PresenterPage() {
         busy={settingsBusy}
         error={settingsError}
         microphones={microphones}
-        cameras={cameras}
         open={settingsOpen}
         selectedMicrophoneId={selectedMicrophoneId}
-        selectedCameraId={selectedCameraId}
         session={session}
         onClose={() => {
           if (!settingsBusy) setSettingsOpen(false)
         }}
-        onRefreshDevices={() => void refreshMediaDevices()}
-        onSave={(settings, microphoneId, cameraId) => void savePresenterSettings(settings, microphoneId, cameraId)}
+        onRefreshDevices={() => void refreshMicrophones()}
+        onSave={(settings, microphoneId) => void savePresenterSettings(settings, microphoneId)}
       />
       <ConfirmDialog
         busy={busy}

@@ -4,6 +4,7 @@ const path = require('node:path')
 const fs = require('node:fs')
 const os = require('node:os')
 const portableConfig = require('./portableConfig.cjs')
+const { registerDesktopUpdates, fetchBackendRevision } = require('./desktopUpdates.cjs')
 
 function logFatalError(scope, error) {
   const message = `[${new Date().toISOString()}] [${scope}] ${error?.stack || error}\n`
@@ -765,6 +766,21 @@ function captureSourceForDisplay(sources, targetDisplay) {
   })[0]
 }
 
+function fromPresenterHome(event) {
+  if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return false
+  const url = event.sender.getURL()
+  return Boolean(url && event.senderFrame === event.sender.mainFrame && new URL(url).hash.split('?')[0] === '#/presenter/new')
+}
+
+registerDesktopUpdates({ app, ipcMain, shell,
+  assetPrefix: app.getName() === 'InterActPlus' ? 'InterActPlus' : 'InterAct',
+  portable: Boolean(process.env.PORTABLE_EXECUTABLE_FILE), fromHome: fromPresenterHome,
+})
+ipcMain.handle('update:backend-revision', (event, ref, key) => {
+  if (!fromPresenterHome(event)) throw new Error('請回到首頁再檢查課堂功能。')
+  return fetchBackendRevision(ref, key)
+})
+
 ipcMain.on('config:read-portable', (event) => {
   event.returnValue = portableConfig.readConfig(PORTABLE_CONFIG_DIRECTORY)
 })
@@ -912,10 +928,11 @@ ipcMain.handle('window:open-board-review', (_event, sessionId, questionId) => {
   createQuestionDetailWindow(`/board-review/${sessionId}/${questionId}`, 'InterAct 討論板')
 })
 
-ipcMain.handle('window:open-submission-review', (_event, sessionId, questionId) => {
+ipcMain.handle('window:open-submission-review', (_event, sessionId, questionId, responseId) => {
   requireUuid(sessionId)
   requireUuid(questionId, 'question')
-  createQuestionDetailWindow(`/submission-review/${sessionId}/${questionId}`, 'InterAct 作答檢視')
+  const selection = typeof responseId === 'string' && /^[0-9a-f-]{36}$/i.test(responseId) ? '?response=' + responseId : ''
+  createQuestionDetailWindow(`/submission-review/${sessionId}/${questionId}${selection}`, 'InterAct 作答檢視')
 })
 
 ipcMain.handle('window:open-ordering-review', (_event, sessionId, questionId) => {

@@ -4,6 +4,7 @@ import { ArrowRight, DoorClosed, FileChartColumn, ListRestart, LoaderCircle, Set
 import { useLocation, useNavigate } from 'react-router-dom'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { SetupNotice } from '../components/SetupNotice'
+import { AppUpdates } from '../components/AppUpdates'
 import { BackendSetup } from '../components/BackendSetup'
 import { getPresenterToken, savePresenterToken } from '../lib/presenterAuth'
 import { hasOwnerKey } from '../lib/ownerKey'
@@ -198,11 +199,14 @@ export function PresenterNewPage() {
         <button className="ghost-button manage-sessions-button" disabled={busy} type="button" onClick={() => setSystemSetupOpen(true)}>
           <Settings size={18} />系統設定
         </button>
-        <p className="app-credit">
-          <a href="https://interact.ehuayu.org/about" rel="noopener noreferrer" target="_blank">InterAct</a>
-          {' | Designed and Developed by '}
-          <a href="https://www.facebook.com/lienyujen/" rel="noreferrer" target="_blank">Yujen Lien</a>
-        </p>
+        <footer className="app-credit-footer">
+          <p className="app-credit">
+            <a href="https://interact.ehuayu.org/about" rel="noopener noreferrer" target="_blank">InterAct</a>
+            {' | Designed and Developed by '}
+            <a href="https://www.facebook.com/lienyujen/" rel="noreferrer" target="_blank">Yujen Lien</a>
+          </p>
+          <AppUpdates />
+        </footer>
       </form>
       {/* Reachable after setup too, so keys can be added or the project changed
           without having to clear the configuration first. */}

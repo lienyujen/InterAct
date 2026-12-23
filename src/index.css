@@ -463,6 +463,23 @@ h2 {
   padding-top: 58px;
 }
 
+.desktop-shell .center-page.presenter-new-page {
+  padding-block: 56px 16px;
+}
+
+.presenter-new-page .form-panel {
+  gap: 16px;
+  padding-block: 24px;
+}
+
+.presenter-new-page .app-credit {
+  margin-top: 8px;
+}
+
+.presenter-new-page .app-update-version button {
+  min-height: 24px;
+}
+
 .desktop-shell .presenter-page {
   display: grid;
   gap: 10px;
@@ -4418,6 +4435,11 @@ h2 {
   max-width: none;
 }
 
+.app-credit-footer {
+  display: grid;
+  gap: 4px;
+}
+
 .app-credit {
   color: var(--muted);
   font-size: 0.76rem;
@@ -6074,7 +6096,6 @@ h2 {
   border-color: var(--primary);
 }
 
-/* 已上傳 N 人 on one side, 下載全部 on the other. */
 .upload-summary-row {
   align-items: center;
   display: flex;
@@ -7499,7 +7520,6 @@ h2 {
 .camera-poll-modal { width: min(900px, calc(100vw - 2rem)); max-height: 92vh; overflow: auto; }
 .camera-poll-preview-wrap { display: grid; gap: 1rem; justify-items: center; position: relative; }
 .camera-poll-preview { width: 100%; max-height: 58vh; object-fit: contain; border-radius: 18px; background: #0f172a; }
-.settings-camera-preview { width: min(100%, 420px); max-height: 220px; object-fit: contain; border-radius: 14px; background: #0f172a; }
 .camera-poll-countdown { position: absolute; inset: 20% auto auto 50%; transform: translateX(-50%); color: white; font-size: clamp(5rem, 18vw, 12rem); text-shadow: 0 5px 25px #000; }
 .camera-poll-legend { display: flex; flex-wrap: wrap; gap: .55rem; justify-content: center; }
 .camera-poll-legend span { padding: .5rem .75rem; background: var(--soft-purple, #eef0ff); border-radius: 999px; }
@@ -7602,6 +7622,36 @@ label.group-dispatch-option { display: inline-flex; align-items: center; gap: .4
   padding: .3rem .55rem;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
+}
+
+.app-update-version {
+  margin: 0;
+  text-align: center;
+}
+
+.app-update-version button {
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.76rem;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.app-update {
+  display: grid;
+  gap: 16px;
+  max-height: 90vh;
+  overflow: auto;
+}
+
+.app-update::backdrop {
+  background: rgb(23 22 26 / 62%);
+}
+
+.app-update-authorization {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
 }
 
 .roster-group-award { width: 6rem; margin-left: auto; }
