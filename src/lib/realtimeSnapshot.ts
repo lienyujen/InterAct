@@ -1,6 +1,17 @@
 type Row = { id: string; [key: string]: unknown }
 export type RowChange = { eventType: string; new: Record<string, unknown>; old: Record<string, unknown> }
 
+export async function readScoreRows<T>(query: (start: number, end: number) => PromiseLike<{ data: T[] | null; error: unknown }>) {
+  const rows: T[] = []
+  const pageSize = 500
+  for (let start = 0; ; start += pageSize) {
+    const { data, error } = await query(start, start + pageSize - 1)
+    if (error) throw error
+    rows.push(...(data || []))
+    if (!data || data.length < pageSize) return rows
+  }
+}
+
 // Keep changes received during an HTTP snapshot: an older response must never
 // undo a hand being lowered, a new answer, or a point being removed.
 export function createRealtimeSnapshot() {

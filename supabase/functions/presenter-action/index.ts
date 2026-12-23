@@ -13,6 +13,29 @@ import { notifyHandsLowered, notifyHotspotScored, notifyQuizScoreChanged, notify
 declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void }
 
 type ParticipantRecord = { id: string; name: string }
+
+async function readQuizResultPages<T>(query: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>) {
+  const pageSize = 500
+  const rows: T[] = []
+  for (let from = 0; ; from += pageSize) {
+    const { data, error } = await query(from, from + pageSize - 1)
+    if (error) throw error
+    if (!data?.length) return rows
+    rows.push(...data)
+    if (data.length < pageSize) return rows
+  }
+}
+
+async function readQuizResultByIds<T>(ids: string[], query: (ids: string[], from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>) {
+  const rows: T[] = []
+  // Short IN filters keep the PostgREST request URL bounded.
+  for (let start = 0; start < ids.length; start += 100) {
+    const batch = ids.slice(start, start + 100)
+    const records = await readQuizResultPages((from, to) => query(batch, from, to))
+    rows.push(...records)
+  }
+  return rows
+}
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const questionTypes = new Set(['send_screen', 'poll', 'rating', 'multiple_choice', 'true_false', 'short_answer', 'pronunciation', 'oral_response', 'file_upload', 'drawing', 'hotspot', 'ordering', 'matching', 'board', 'camera_poll'])
 const boardKinds = new Set<string>(BOARD_KINDS)
@@ -944,36 +967,31 @@ Deno.serve(async (req) => {
     }
 
     if (action === 'get_session_custom_quiz_results') {
-      const { data: quizzes, error: quizError } = await supabase.from('quizzes').select('*')
-        .eq('session_id', sessionId).order('created_at')
-      if (quizError) throw quizError
-
-      const quizIds = (quizzes || []).map((quiz) => quiz.id)
+      const quizzes = await readQuizResultPages((from, to) => supabase.from('quizzes').select('*')
+        .eq('session_id', sessionId).order('created_at').order('id').range(from, to))
+      const quizIds = quizzes.map((quiz) => quiz.id)
       if (!quizIds.length) {
         return jsonResponse({ quizzes: [], items: [], attempts: [], answers: [], keys: [] })
       }
 
-      const [{ data: items, error: itemError }, { data: attempts, error: attemptError }] = await Promise.all([
-        supabase.from('quiz_items').select('*').in('quiz_id', quizIds).order('position'),
-        supabase.from('quiz_attempts').select('*').eq('session_id', sessionId).in('quiz_id', quizIds).order('submitted_at'),
+      const attemptsPromise = readQuizResultPages((from, to) => supabase.from('quiz_attempts').select('*')
+        .eq('session_id', sessionId).order('submitted_at').order('id').range(from, to))
+      if (input.attemptsOnly === true) {
+        return jsonResponse({ quizzes, attempts: await attemptsPromise, items: [], answers: [], keys: [] })
+      }
+      const [items, attempts] = await Promise.all([
+        readQuizResultByIds(quizIds, (ids, from, to) => supabase.from('quiz_items').select('*')
+          .in('quiz_id', ids).order('position').order('id').range(from, to)),
+        attemptsPromise,
       ])
-      if (itemError || attemptError) throw itemError || attemptError
 
-      const itemIds = (items || []).map((item) => item.id)
-      const attemptIds = (attempts || []).map((attempt) => attempt.id)
-      const [{ data: keys, error: keyError }, { data: answers, error: answerError }] = await Promise.all([
-        itemIds.length ? supabase.from('quiz_item_keys').select('*').in('item_id', itemIds) : Promise.resolve({ data: [], error: null }),
-        attemptIds.length ? supabase.from('quiz_item_answers').select('*').in('attempt_id', attemptIds).order('created_at') : Promise.resolve({ data: [], error: null }),
+      const [keys, answers] = await Promise.all([
+        readQuizResultByIds(items.map((item) => item.id), (ids, from, to) => supabase.from('quiz_item_keys').select('*')
+          .in('item_id', ids).order('item_id').range(from, to)),
+        readQuizResultByIds(attempts.map((attempt) => attempt.id), (ids, from, to) => supabase.from('quiz_item_answers').select('*')
+          .in('attempt_id', ids).order('created_at').order('id').range(from, to)),
       ])
-      if (keyError || answerError) throw keyError || answerError
-
-      return jsonResponse({
-        quizzes: quizzes || [],
-        items: items || [],
-        attempts: attempts || [],
-        answers: answers || [],
-        keys: keys || [],
-      })
+      return jsonResponse({ quizzes, items, attempts, answers, keys })
     }
 
     if (action === 'get_custom_quiz_results') {

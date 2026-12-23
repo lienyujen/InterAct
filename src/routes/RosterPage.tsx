@@ -9,6 +9,7 @@ import { isSupabaseConfigured, requireSupabase } from '../lib/supabase'
 import { useSessionPresence } from '../lib/useSessionPresence'
 import { buzzerWinsFrom, participationRows } from '../lib/participation'
 import { getRoster, getSessionRosterId, matchRoster } from '../lib/classRoster'
+import { readScoreRows } from '../lib/realtimeSnapshot'
 import type { ClassRoster } from '../lib/classRoster'
 import type { ParticipationAudio, ParticipationRow } from '../lib/participation'
 import type { Answer, BoardPost, ClassroomGroup, FileResponse, Message, Participant, ParticipantPoint, Question, Session, SessionCustomQuizResults, SessionEvent } from '../types'
@@ -82,30 +83,26 @@ export function RosterPage() {
   const load = useCallback(async () => {
     if (!isSupabaseConfigured || !sessionId) return
     const supabase = requireSupabase()
-    const [p, q, a, m, e, pt, s] = await Promise.all([
-      supabase.from('participants').select('*').eq('session_id', sessionId).order('joined_at').limit(5000),
-      supabase.from('questions').select('*').eq('session_id', sessionId).order('created_at').limit(500),
-      supabase.from('answers').select('*').eq('session_id', sessionId).limit(10000),
-      supabase.from('messages').select('*').eq('session_id', sessionId).limit(5000),
-      supabase.from('session_events').select('*').eq('session_id', sessionId).eq('event_type', 'buzzer').limit(2000),
-      supabase.from('participant_points').select('*').eq('session_id', sessionId).limit(5000),
-      supabase.from('sessions').select('*').eq('id', sessionId).maybeSingle(),
-    ])
-    // Someone the presenter removed keeps their row, because everything they
-    // answered hangs off it, but they are no longer in the class.
-    setParticipants(((p.data || []) as Participant[]).filter((entry) => !entry.removed_at))
-    setQuestions((q.data || []) as Question[])
-    setAnswers((a.data || []) as Answer[])
-    setMessages((m.data || []) as Message[])
-    setEvents((e.data || []) as SessionEvent[])
-    setPoints((pt.data || []) as ParticipantPoint[])
-    setSession((s.data || null) as Session | null)
-    // Say so rather than showing a zero. A missing grant on this table comes back
-    // as an error here and an empty array, so the + button appeared to do nothing
-    // while every tap was in fact being recorded — the failure looked like a
-    // broken button instead of a database that had not been brought up to date.
-    if (pt.error) {
-      setError('讀不到加分紀錄，可能是資料庫還沒更新。請到系統設定重跑一次自動部署。')
+    try {
+      const [p, q, a, m, e, pt, s] = await Promise.all([
+        readScoreRows<Participant>((start, end) => supabase.from('participants').select('*').eq('session_id', sessionId).order('joined_at').order('id').range(start, end)),
+        readScoreRows<Question>((start, end) => supabase.from('questions').select('*').eq('session_id', sessionId).order('created_at').order('id').range(start, end)),
+        readScoreRows<Answer>((start, end) => supabase.from('answers').select('*').eq('session_id', sessionId).order('id').range(start, end)),
+        readScoreRows<Message>((start, end) => supabase.from('messages').select('*').eq('session_id', sessionId).order('id').range(start, end)),
+        readScoreRows<SessionEvent>((start, end) => supabase.from('session_events').select('*').eq('session_id', sessionId).eq('event_type', 'buzzer').order('id').range(start, end)),
+        readScoreRows<ParticipantPoint>((start, end) => supabase.from('participant_points').select('*').eq('session_id', sessionId).order('id').range(start, end)),
+        supabase.from('sessions').select('*').eq('id', sessionId).maybeSingle(),
+      ])
+      if (s.error) throw s.error
+      setParticipants(p.filter(entry => !entry.removed_at))
+      setQuestions(q)
+      setAnswers(a)
+      setMessages(m)
+      setEvents(e)
+      setPoints(pt)
+      setSession(s.data as Session | null)
+    } catch {
+      setError('無法更新本場分數，請確認連線與後端部署。')
       return
     }
 
@@ -116,7 +113,7 @@ export function RosterPage() {
     if (!presenterToken) return
     const [quizResult, uploadResult, audioResult, boardResult] = await Promise.all([
       supabase.functions.invoke('presenter-action', {
-        body: { action: 'get_session_custom_quiz_results', sessionId, presenterToken },
+        body: { action: 'get_session_custom_quiz_results', sessionId, presenterToken, attemptsOnly: true },
       }),
       supabase.functions.invoke('presenter-action', {
         body: { action: 'get_file_responses', sessionId, presenterToken },
@@ -130,8 +127,8 @@ export function RosterPage() {
     ])
     if (quizResult.data) setQuiz(quizResult.data as SessionCustomQuizResults)
     if (!audioResult.error && Array.isArray(audioResult.data?.responses)) setAudioMarks(audioResult.data.responses)
-    setUploadMarks((uploadResult.data?.responses || []) as FileResponse[])
-    setBoardPosts((boardResult.data?.posts || []) as BoardPost[])
+    if (!uploadResult.error && Array.isArray(uploadResult.data?.responses)) setUploadMarks(uploadResult.data.responses as FileResponse[])
+    if (!boardResult.error && Array.isArray(boardResult.data?.posts)) setBoardPosts(boardResult.data.posts as BoardPost[])
   }, [sessionId])
 
   // A class of 145 writes last_seen_at 4.8 times a second between them, and
@@ -238,13 +235,13 @@ export function RosterPage() {
 
   const rows = useMemo(() => {
     const computed = participationRows({
-      // The class is running, so the absence clock runs to now.
       endedAt: null,
       participants,
       questions,
       answers,
       messages,
       quizAttempts: quiz?.attempts || [],
+      ungradedQuizQuestionIds: quiz?.quizzes?.filter(item => item.graded === false).map(item => item.question_id),
       buzzerWins: buzzerWinsFrom(events),
       uploadMarks,
       audioMarks,

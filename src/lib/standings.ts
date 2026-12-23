@@ -21,7 +21,7 @@ import { groupStandings } from './classroomGroups'
 import { buzzerWinsFrom, participationRows } from './participation'
 import type { Badge, ParticipationAudio } from './participation'
 import { getReportCredentials } from './presenterAuth'
-import { createBatchedRefresh, createRealtimeSnapshot } from './realtimeSnapshot'
+import { createBatchedRefresh, createRealtimeSnapshot, readScoreRows } from './realtimeSnapshot'
 import { logDiagnostic } from './diagnostics'
 import { requireSupabase } from './supabase'
 import type {
@@ -65,16 +65,15 @@ export function useStandingsBroadcast(sessionId: string, presenceKey: string, gr
       cache.current.begin()
       try {
         const [p, q, a, m, e, pt] = await Promise.all([
-          supabase.from('participants').select('*').eq('session_id', sessionId).order('joined_at').limit(5000),
-          supabase.from('questions').select('*').eq('session_id', sessionId).order('created_at').limit(500),
-          supabase.from('answers').select('*').eq('session_id', sessionId).limit(10000),
-          supabase.from('messages').select('*').eq('session_id', sessionId).limit(5000),
-          supabase.from('session_events').select('*').eq('session_id', sessionId).eq('event_type', 'buzzer').limit(2000),
-          supabase.from('participant_points').select('*').eq('session_id', sessionId).limit(5000),
+          readScoreRows<Participant>((start, end) => supabase.from('participants').select('*').eq('session_id', sessionId).order('joined_at').order('id').range(start, end)),
+          readScoreRows<Question>((start, end) => supabase.from('questions').select('*').eq('session_id', sessionId).order('created_at').order('id').range(start, end)),
+          readScoreRows<Answer>((start, end) => supabase.from('answers').select('*').eq('session_id', sessionId).order('id').range(start, end)),
+          readScoreRows<Message>((start, end) => supabase.from('messages').select('*').eq('session_id', sessionId).order('id').range(start, end)),
+          readScoreRows<SessionEvent>((start, end) => supabase.from('session_events').select('*').eq('session_id', sessionId).eq('event_type', 'buzzer').order('id').range(start, end)),
+          readScoreRows<ParticipantPoint>((start, end) => supabase.from('participant_points').select('*').eq('session_id', sessionId).order('id').range(start, end)),
         ])
         if (!current()) return []
-        for (const result of [p, q, a, m, e, pt]) if (result.error) throw result.error
-        cache.current.replace({ participants: p.data || [], questions: q.data || [], answers: a.data || [], messages: m.data || [], session_events: e.data || [], participant_points: pt.data || [] })
+        cache.current.replace({ participants: p, questions: q, answers: a, messages: m, session_events: e, participant_points: pt })
         ready.current = true
         for (const source of ['quiz', 'uploads', 'audio', 'board']) dirtyPrivate.current.add(source)
       } catch (error) {
@@ -93,7 +92,7 @@ export function useStandingsBroadcast(sessionId: string, presenceKey: string, gr
         const credentials = getReportCredentials(sessionId)
         // Board events can arrive while this private snapshot is loading too.
         if (source === 'board') cache.current.begin()
-        const result = await supabase.functions.invoke('presenter-action', { body: { action: actions[source], ...credentials } })
+        const result = await supabase.functions.invoke('presenter-action', { body: { action: actions[source], ...credentials, ...(source === 'quiz' && { attemptsOnly: true }) } })
         if (!current()) return
         if (result.error || !result.data) throw result.error || new Error('Missing score source')
         if (source === 'quiz') privateData.current.quiz = result.data as SessionCustomQuizResults
@@ -125,12 +124,11 @@ export function useStandingsBroadcast(sessionId: string, presenceKey: string, gr
       answers: cache.current.rows<Answer>('answers'),
       messages: cache.current.rows<Message>('messages'),
       quizAttempts: quiz?.attempts || [],
+      ungradedQuizQuestionIds: quiz?.quizzes?.filter(item => item.graded === false).map(item => item.question_id),
       buzzerWins: buzzerWinsFrom(cache.current.rows<SessionEvent>('session_events')),
       uploadMarks: privateData.current.uploads,
       audioMarks: privateData.current.audio,
       boardPosts: cache.current.rows<BoardPost>('board_posts'),
-      // Null for the same reason the roster passes null: the class is running,
-      // so the absence clock runs to now. The two have to agree.
       endedAt: null,
     })
 

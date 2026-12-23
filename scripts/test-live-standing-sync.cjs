@@ -78,6 +78,29 @@ async function main() {
   const hookClock = clock()
   const snapshots = load('src/lib/realtimeSnapshot.ts', hookClock.globals)
   const participation = load('src/lib/participation.ts', hookClock.globals)
+  const joinedAt = '2026-10-09T05:00:00Z'
+  const learner = { id: 'badge', joined_at: joinedAt, last_seen_at: '2026-10-09T05:59:45Z',
+    unfocused_ms: 595_000, focus_streak_ms: 600_000 }
+  const finished = [1, 2, 3].map(i => ({ id: `badge-${i}`, type: 'poll', status: 'stopped' }))
+  const answered = finished.map((question, i) => ({ question_id: question.id, participant_id: learner.id,
+    is_correct: null, submitted_at: `2026-10-09T05:59:0${i}Z` }))
+  const badgeInput = { participants: [learner], questions: finished, answers: answered, messages: [], quizAttempts: [] }
+  const beforeDispatch = participation.participationRows(badgeInput)[0]
+  assert(beforeDispatch.badges.some(badge => badge.key === 'perfect'))
+  assert(beforeDispatch.badges.some(badge => badge.key === 'focused'))
+  const justDispatched = { id: 'new', type: 'poll', status: 'active' }
+  const duringQuestion = participation.participationRows({ ...badgeInput, questions: [...finished, justDispatched] })[0]
+  assert.equal(duringQuestion.score, beforeDispatch.score, 'A just-dispatched unanswered question must not remove an earned badge')
+  const afterHeartbeat = participation.participationRows({ ...badgeInput,
+    participants: [{ ...learner, last_seen_at: '2026-10-09T06:00:00Z' }] })[0]
+  assert.equal(afterHeartbeat.score, beforeDispatch.score, 'A normal heartbeat must not change points near the absence threshold')
+  const afterClass = participation.participationRows({ ...badgeInput, endedAt: '2026-10-09T06:00:00Z' })[0]
+  assert(!afterClass.badges.some(badge => badge.key === 'focused'), 'Confirmed end-of-class absence is included in final scoring')
+  const ungradedSurvey = { id: 'survey', type: 'custom_quiz', status: 'stopped' }
+  const surveyMarker = { question_id: 'survey', participant_id: learner.id, answer_text: '[問卷已送出]',
+    is_correct: null, submitted_at: '2026-10-09T05:59:10Z' }
+  assert.equal(participation.participationRows({ ...badgeInput, questions: [...finished, ungradedSurvey],
+    answers: [...answered, surveyMarker] })[0].score, beforeDispatch.score, 'Survey submission must not earn temporary points while quiz data refreshes')
   const db = {
     participants: Array.from({ length: 145 }, (_, i) => ({ id: `p${i}`, session_id: 'class', name: `test${i}`, joined_at: '2026-10-09T06:00:00Z', last_seen_at: '2026-10-09T06:00:00Z', hand_raised_at: null })),
     questions: [{ id: 'q', session_id: 'class', type: 'multiple_choice', status: 'active' }],
@@ -96,8 +119,8 @@ async function main() {
     channel: (_topic, options) => { assert.equal(options?.config?.broadcast?.ack, true, 'Score broadcasts require server acknowledgement'); return channel }, removeChannel: () => {},
     from(table) {
       reads++
-      const query = { select() { return this }, eq() { return this }, order() { return this }, limit() { return this },
-        then(resolve) { return Promise.resolve({ data: db[table], error: failReads ? new Error('offline fixture') : null }).then(resolve) } }
+      const query = { select() { return this }, eq() { return this }, order() { return this },
+        range(start, end) { return Promise.resolve({ data: db[table].slice(start, end + 1), error: failReads ? new Error('offline fixture') : null }) } }
       return query
     },
     functions: { async invoke(_name, options) {
@@ -215,6 +238,15 @@ async function main() {
   sendStatus = 'ok'
   await hookClock.tick(1600)
   assert(sent.length > failedSendCount, 'A failed score send retries without waiting for the next student action')
+  db.participant_points = Array.from({ length: 1001 }, (_, index) => ({
+    id: `long-class-${index}`, participant_id: index === 1000 ? 'p0' : 'p1', points: 1,
+  }))
+  const beforeLongRefresh = reads
+  intervals[0]()
+  await hookClock.tick(2000)
+  assert.equal(reads, beforeLongRefresh + 8, 'A 1,001-row score source must use three pages')
+  assert.equal(sent.at(-1).payload.rows.find(row => row.id === 'p0').score,
+    withAudioScore + 5, 'The last-page award must survive reconciliation')
   cleanups.forEach(cleanup => cleanup())
   assert.equal(listeners.size, 0)
 

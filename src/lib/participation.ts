@@ -62,6 +62,7 @@ type Input = {
   answers: Answer[]
   messages: Message[]
   quizAttempts: ParticipationQuiz[]
+  ungradedQuizQuestionIds?: string[]
   // Wins from the buzzer round, which live in session_events rather than in
   // answers — being first on the buzzer is the same kind of quick as being
   // first to submit.
@@ -96,12 +97,21 @@ export function participationRows(input: Input): ParticipationRow[] {
     audioMarks: repeats.latest(input.audioMarks || []),
     boardPosts: input.boardPosts?.map(post => ({ ...post, question_id: repeats.root(post.question_id) })),
   }
-  const asked = answerableQuestions(input.questions)
+  const asked = answerableQuestions(input.questions).filter(question =>
+    question.status !== 'draft' && (input.endedAt || question.status === 'stopped' || question.status === 'closed'),
+  )
   const liveHotspots = new Set(input.questions.filter(question => question.hotspot_live).map(question => question.id))
 
   // Being among the first to answer is the part of "keen" that a raw count
   // misses, so the earliest few on each question are noted.
-  const surveys = new Set(input.quizAttempts.filter(attempt => attempt.max_score === 0).map(attempt => attempt.question_id))
+  const surveys = new Set([
+    ...(input.ungradedQuizQuestionIds || []).map(repeats.root),
+    ...input.quizAttempts.filter(attempt => attempt.max_score === 0).map(attempt => attempt.question_id),
+  ])
+  const quizQuestionIds = new Set(input.questions.filter(question => question.type === 'custom_quiz').map(question => question.id))
+  for (const answer of input.answers) {
+    if (answer.answer_text === '[問卷已送出]' && quizQuestionIds.has(answer.question_id)) surveys.add(answer.question_id)
+  }
   const quickByParticipant = new Map<string, number>()
   const byQuestion = new Map<string, Answer[]>()
   for (const answer of input.answers) {
@@ -249,7 +259,10 @@ export function participationRows(input: Input): ParticipationRow[] {
     // and then walked out has both a focus streak and a long absence, and
     // taking the bonus first credited them for the streak without ever looking
     // at the absence.
-    const inattentive = enrolledMs >= 10 * 60_000 && awayMs >= 10 * 60_000
+    // During class a missing heartbeat is provisional. Charge confirmed
+    // background time now and reconcile unreported absence at class end.
+    const scoredAwayMs = input.endedAt || participant.removed_at ? awayMs : unfocusedMs
+    const inattentive = enrolledMs >= 10 * 60_000 && scoredAwayMs >= 10 * 60_000
     if (inattentive) score -= 10
     else if (focusStreakMs >= 10 * 60_000) score += 10
 

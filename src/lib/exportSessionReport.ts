@@ -1,10 +1,10 @@
 import ExcelJS from 'exceljs'
-import type { Participant, QuestionAnalysis, SessionAnalysis, SessionMetrics, SessionReportData } from '../types'
+import type { Participant, QuestionAnalysis, QuizAttempt, QuizItemAnswer, SessionAnalysis, SessionMetrics, SessionReportData } from '../types'
 import { badgeText, buzzerWinsFrom, participationRows } from './participation'
 import { matchRoster } from './classRoster'
 import { ratingStats } from './rating'
 import { writtenGradeLabels } from './writtenGrades'
-import { surveyAnswerLines } from './surveyAnswer'
+import { surveyOtherOption } from '../../supabase/functions/_shared/survey-options'
 
 // A sliced 排序題 answers with image URLs. A spreadsheet column of storage paths
 // is unreadable and enormous; the count and the fact it was ordered is the part
@@ -118,6 +118,96 @@ function styleTableSheet(sheet: ExcelJS.Worksheet) {
         bottom: { style: 'hair', color: { argb: COLORS.border } },
       }
     })
+  })
+}
+
+function addSurveySheet(workbook: ExcelJS.Workbook, data: SessionReportData, surveyIds: Set<string>) {
+  if (!surveyIds.size) return
+  const { quizzes, items, attempts, answers } = data.customQuizResults
+  const respondents = new Map<string, string>()
+  const attemptsByQuiz = new Map<string, Map<string, QuizAttempt>>()
+  for (const attempt of attempts) {
+    if (!surveyIds.has(attempt.quiz_id)) continue
+    respondents.set(attempt.participant_id, attempt.participant_name)
+    const byParticipant = attemptsByQuiz.get(attempt.quiz_id) ?? new Map<string, QuizAttempt>()
+    const previous = byParticipant.get(attempt.participant_id)
+    if (!previous || attempt.submitted_at >= previous.submitted_at) byParticipant.set(attempt.participant_id, attempt)
+    attemptsByQuiz.set(attempt.quiz_id, byParticipant)
+  }
+  const answersByAttempt = new Map<string, Map<string, QuizItemAnswer>>()
+  for (const answer of answers) {
+    const byItem = answersByAttempt.get(answer.attempt_id) ?? new Map<string, QuizItemAnswer>()
+    byItem.set(answer.item_id, answer)
+    answersByAttempt.set(answer.attempt_id, byItem)
+  }
+
+  const sheet = workbook.addWorksheet('問卷填答')
+  const columns: Array<{
+    header: string; width: number; note?: string; date?: boolean
+    read: (id: string) => string | number | Date | null
+  }> = [
+    { header: '姓名', width: 20, read: id => respondents.get(id) ?? null },
+    { header: '學員 ID', width: 38, read: id => id },
+  ]
+  for (const [index, quiz] of quizzes.entries()) {
+    if (!surveyIds.has(quiz.id)) continue
+    const questionIndex = data.questions.findIndex(question => question.id === quiz.question_id)
+    const question = data.questions[questionIndex]
+    const byParticipant = attemptsByQuiz.get(quiz.id)
+    const recipients = question?.target_participant_ids
+    const expected = recipients?.length ?? data.participants.length
+    const submitted = recipients ? recipients.filter(id => byParticipant?.has(id)).length : byParticipant?.size ?? 0
+    const prefix = `問卷 ${questionIndex < 0 ? `#${index + 1}` : questionIndex + 1}｜${quiz.title}`
+    columns.push({
+      header: `${prefix}｜送出時間\n已填 ${submitted}／${expected} 人`, width: 34, date: true,
+      note: `應填 ${expected} 人，已填 ${submitted} 人${expected ? `，填答率 ${(100 * submitted / expected).toFixed(1)}%` : ''}。空白表示未送出。`,
+      read: id => formatDate(byParticipant?.get(id)?.submitted_at ?? null),
+    })
+    for (const item of items.filter(entry => entry.quiz_id === quiz.id).sort((a, b) => a.position - b.position)) {
+      const title = `${prefix}｜Q${item.position} ${item.prompt_text}`
+      const answerFor = (id: string) => {
+        const attempt = byParticipant?.get(id)
+        return attempt ? answersByAttempt.get(attempt.id)?.get(item.id) : undefined
+      }
+      if (item.type !== 'multiple_choice') {
+        columns.push({ header: title, width: 48, read: id => answerFor(id)?.answer_text ?? null })
+        continue
+      }
+      const details = item.survey_details
+      const matrix = details?.matrix_rows ?? []
+      const choiceCodes = new Map(item.options.map((option, position) => [option, position + 1]))
+      const codeNote = item.options.map((option, position) => `${position + 1}＝${option}`).join('\n')
+      if (matrix.length || !item.allow_multiple) {
+        for (const [position, row] of (matrix.length ? matrix : ['']).entries()) {
+          columns.push({
+            header: matrix.length ? `${title}｜${position + 1}. ${row}` : title, width: 42, note: codeNote,
+            read: id => choiceCodes.get(answerFor(id)?.answer_values?.[position] ?? '') ?? null,
+          })
+        }
+      } else {
+        for (const [position, option] of item.options.entries()) {
+          columns.push({
+            header: `${title}｜${position + 1}. ${option}`, width: 42,
+            note: '1＝勾選，0＝未勾選，空白＝這題未作答。',
+            read: id => {
+              const values = answerFor(id)?.answer_values
+              return values?.some(value => choiceCodes.has(value)) ? Number(values.includes(option)) : null
+            },
+          })
+        }
+      }
+      const other = matrix.length ? undefined : surveyOtherOption(item.options, details?.other_option)
+      if (other) columns.push({ header: `${title}｜其他補充`, width: 48, read: id => answerFor(id)?.answer_text ?? null })
+    }
+  }
+  sheet.columns = columns.map(({ header, width }) => ({ header, width }))
+  for (const id of respondents.keys()) sheet.addRow(columns.map(column => column.read(id)))
+  styleTableSheet(sheet)
+  sheet.views = [{ state: 'frozen', xSplit: 2, ySplit: 1 }]
+  sheet.getRow(1).height = 72
+  columns.forEach((column, index) => {
+    if (column.note) sheet.getCell(1, index + 1).note = column.note
+    if (column.date) sheet.getColumn(index + 1).numFmt = 'yyyy-mm-dd hh:mm:ss'
   })
 }
 
@@ -239,6 +329,7 @@ export async function exportSessionReport(data: SessionReportData, analysis: Ses
       answers: data.answers,
       messages: data.messages,
       quizAttempts: data.customQuizResults.attempts,
+      ungradedQuizQuestionIds: data.customQuizResults.quizzes.filter(quiz => quiz.graded === false).map(quiz => quiz.question_id),
       buzzerWins: buzzerWinsFrom(data.buzzerEvents),
       uploadMarks: data.fileResponses,
       audioMarks: data.audioResponses,
@@ -375,27 +466,15 @@ export async function exportSessionReport(data: SessionReportData, analysis: Ses
   const analysisMap = questionAnalysisMap(data)
   const screenshotMap = new Map(data.screenshots.map((screenshot) => [screenshot.id, screenshot.public_url]))
   const quizByQuestion = new Map(data.customQuizResults.quizzes.map((quiz) => [quiz.question_id, quiz]))
-  const surveys = data.customQuizResults.quizzes.filter(quiz => quiz.graded === false)
-  if (surveys.length) {
-    const sheet = workbook.addWorksheet('問卷填答')
-    sheet.columns = [
-      { header: '問卷名稱', key: 'title', width: 46 },
-      { header: '應填人數', key: 'expected', width: 14 },
-      { header: '已填人數', key: 'submitted', width: 14 },
-      { header: '填答率', key: 'rate', width: 12 },
-    ]
-    for (const quiz of surveys) {
-      const question = data.questions.find(item => item.id === quiz.question_id)
-      const recipients = question?.target_participant_ids
-      const expected = recipients?.length ?? data.participants.length
-      const submitted = new Set(data.customQuizResults.attempts
-        .filter(attempt => attempt.quiz_id === quiz.id && (!recipients || recipients.includes(attempt.participant_id)))
-        .map(attempt => attempt.participant_id)).size
-      sheet.addRow({ title: quiz.title, expected, submitted, rate: expected ? submitted / expected : '' })
-    }
-    sheet.getColumn('rate').numFmt = '0.0%'
-    styleTableSheet(sheet)
+  const surveyIds = new Set(data.customQuizResults.quizzes.filter(quiz => quiz.graded === false).map(quiz => quiz.id))
+  for (const attempt of data.customQuizResults.attempts) {
+    if (attempt.max_score === 0) surveyIds.add(attempt.quiz_id)
   }
+  const surveyQuestions = new Set(data.customQuizResults.quizzes.filter(quiz => surveyIds.has(quiz.id)).map(quiz => quiz.question_id))
+  for (const attempt of data.customQuizResults.attempts) {
+    if (surveyIds.has(attempt.quiz_id)) surveyQuestions.add(attempt.question_id)
+  }
+  addSurveySheet(workbook, data, surveyIds)
   const quizKeyByItem = new Map(data.customQuizResults.keys.map((key) => [key.item_id, key]))
   const questions = workbook.addWorksheet('題目')
   questions.columns = [
@@ -419,6 +498,7 @@ export async function exportSessionReport(data: SessionReportData, analysis: Ses
     { header: '截圖網址', key: 'screenshotUrl', width: 48 },
   ]
   data.questions.forEach((question, index) => {
+    if (surveyQuestions.has(question.id)) return
     const recipients = question.target_participant_ids
     const recipientCount = recipients?.length ?? data.participants.length
     const questionAnswers = data.answers.filter(answer => answer.question_id === question.id && (!recipients || recipients.includes(answer.participant_id)))
@@ -430,7 +510,6 @@ export async function exportSessionReport(data: SessionReportData, analysis: Ses
       const quizAttempts = data.customQuizResults.attempts.filter(attempt => attempt.quiz_id === quiz.id && (!recipients || recipients.includes(attempt.participant_id)))
       const quizItems = data.customQuizResults.items.filter((item) => item.quiz_id === quiz.id)
       const attemptIds = new Set(quizAttempts.map(attempt => attempt.id))
-      const survey = quiz.graded === false
       for (const item of quizItems) {
         const itemAnswers = data.customQuizResults.answers.filter(answer => answer.item_id === item.id && attemptIds.has(answer.attempt_id))
         const scored = itemAnswers.filter((answer) => typeof answer.score === 'number')
@@ -440,13 +519,13 @@ export async function exportSessionReport(data: SessionReportData, analysis: Ses
           number: `${index + 1}-${item.position}`,
           repeatRoot: question.repeat_root_id || question.id,
           repeatNumber: question.repeat_number || 1,
-          type: survey ? (item.survey_details?.matrix_rows.length ? '問卷／矩陣題' : `問卷／${quizItemTypeLabels[item.type]}`) : `自訂測驗／${quizItemTypeLabels[item.type]}`,
+          type: `自訂測驗／${quizItemTypeLabels[item.type]}`,
           title: item.prompt_text,
           status: question.status,
           options: item.options.join('\n'),
           correctAnswer: key?.accepted_answers.join('、') || key?.rubric || '',
           answerCount: itemAnswers.length,
-          responseRate: recipientCount ? (survey ? itemAnswers.length : quizAttempts.length) / recipientCount : 0,
+          responseRate: recipientCount ? quizAttempts.length / recipientCount : 0,
           correctRate: scored.length ? correct.length / scored.length : '',
           analysis: questionAnalysis?.response_analysis.understanding_summary || '',
           misconceptions: questionAnalysis?.response_analysis.misconceptions.join('\n') || '',
@@ -507,7 +586,7 @@ export async function exportSessionReport(data: SessionReportData, analysis: Ses
   ]
   for (const answer of data.answers) {
     const question = questionById.get(answer.question_id)
-    if (quizByQuestion.get(answer.question_id)?.graded === false) continue
+    if (surveyQuestions.has(answer.question_id)) continue
     const grade = writtenGradeByAnswer.get(answer.id)
     answers.addRow({
       questionNumber: questionNumber.get(answer.question_id) || '',
@@ -526,18 +605,16 @@ export async function exportSessionReport(data: SessionReportData, analysis: Ses
   for (const answer of data.customQuizResults.answers) {
     const attempt = quizAttemptById.get(answer.attempt_id)
     const item = quizItemById.get(answer.item_id)
-    if (!attempt || !item) continue
-    const survey = quizByQuestion.get(attempt.question_id)?.graded === false || attempt.max_score === 0
-    const matrixAnswer = surveyAnswerLines(item, answer).join('\n')
+    if (!attempt || !item || surveyIds.has(attempt.quiz_id)) continue
     const itemPoints = Number(item.points) || 0
     const score = typeof answer.score === 'number' ? answer.score : null
     answers.addRow({
       questionNumber: `${questionNumber.get(attempt.question_id) || ''}-${item.position}`,
-      questionType: survey ? (item.survey_details?.matrix_rows.length ? '問卷／矩陣題' : `問卷／${quizItemTypeLabels[item.type]}`) : `自訂測驗／${quizItemTypeLabels[item.type]}`,
+      questionType: `自訂測驗／${quizItemTypeLabels[item.type]}`,
       participantName: attempt.participant_name,
-      answerValue: matrixAnswer || sequenceText(answer.answer_values),
+      answerValue: sequenceText(answer.answer_values),
       answerText: answer.answer_text || '',
-      correctness: survey ? '不計分' : score === null ? '評分中' : score >= itemPoints ? '正確／滿分' : score > 0 ? '部分得分' : '錯誤／零分',
+      correctness: score === null ? '評分中' : score >= itemPoints ? '正確／滿分' : score > 0 ? '部分得分' : '錯誤／零分',
       score: score === null ? '' : `${score}/${itemPoints}`,
       feedback: answer.feedback?.zh_tw || answer.feedback?.en || '',
       submittedAt: formatDate(answer.created_at),
@@ -561,7 +638,7 @@ export async function exportSessionReport(data: SessionReportData, analysis: Ses
   ]
   const quizById = new Map(data.customQuizResults.quizzes.map((quiz) => [quiz.id, quiz]))
   for (const attempt of data.customQuizResults.attempts) {
-    if (attempt.max_score === 0) continue
+    if (surveyIds.has(attempt.quiz_id)) continue
     const quiz = quizById.get(attempt.quiz_id)
     quizScores.addRow({
       questionNumber: questionNumber.get(attempt.question_id) || '',
@@ -826,7 +903,7 @@ export async function exportSessionReport(data: SessionReportData, analysis: Ses
   ]
   data.questions.forEach((question, index) => {
     const item = analysisMap.get(question.id)
-    if (!item) return
+    if (!item || surveyQuestions.has(question.id)) return
     aiQuestions.addRow({
       questionNumber: index + 1,
       questionType: questionTypeLabels[question.type],

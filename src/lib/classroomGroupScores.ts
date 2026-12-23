@@ -3,18 +3,8 @@ import type { ParticipationPost, ParticipationQuiz, ParticipationUpload } from '
 import { requireSupabase } from './supabase'
 import { getPresenterToken } from './presenterAuth'
 import { edgeFunctionErrorMessage } from './functionErrors'
+import { readScoreRows } from './realtimeSnapshot'
 import type { Answer, Message, Participant, ParticipantPoint, Question, SessionEvent } from '../types'
-
-async function readScoreRows<T>(query: (start: number, end: number) => PromiseLike<{ data: T[] | null; error: unknown }>) {
-  const rows: T[] = []
-  const pageSize = 500
-  for (let start = 0; ; start += pageSize) {
-    const { data, error } = await query(start, start + pageSize - 1)
-    if (error) throw error
-    rows.push(...(data || []))
-    if (!data || data.length < pageSize) return rows
-  }
-}
 
 export async function loadClassroomGroupScores(sessionId: string, participants: Participant[]) {
   const supabase = requireSupabase()
