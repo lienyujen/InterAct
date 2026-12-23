@@ -87,7 +87,22 @@ async function main() {
   const groupsSql = fs.readFileSync('supabase/migrations/20261204013830_classroom_group_self_selection.sql', 'utf8')
   const writtenSql = fs.readFileSync('supabase/migrations/20261202015559_written_question_grading.sql', 'utf8')
   const schema = fs.readFileSync('supabase/schema.sql', 'utf8').replaceAll('\r','')
-  for (const migration of [sql.replace("and (type<>'board' or source.type='board');", "and type<>'board';"), boardsSql, writtenSql, groupedSql, groupsSql]) assert.ok(schema.includes(migration.replaceAll('\r','').trim()))
+  // The self-host schema inlines the later pause migration into grouped repeats.
+  const prePauseSchema = schema
+    .replace('alter table public.questions add column if not exists hotspot_pins_paused boolean not null default false;\n', '')
+    .replace('  q.hotspot_pins_paused:=false;\n', '')
+  for (const migration of [sql.replace("and (type<>'board' or source.type='board');", "and type<>'board';"), boardsSql, writtenSql, groupedSql, groupsSql]) {
+    assert.ok(prePauseSchema.includes(migration.replaceAll('\r','').trim()))
+  }
+  const pauseSql = fs.readFileSync('supabase/migrations/20261222154748_pause_live_hotspot_pins.sql', 'utf8').replaceAll('\r','')
+  assert.ok(schema.includes(pauseSql.split('\n')[0]))
+  for (const name of ['repeat_assignment', 'save_hotspot_pins']) {
+    const signature = `create or replace function public.${name}(`
+    const start = pauseSql.indexOf(signature)
+    const end = pauseSql.indexOf('$$;', start) + 3
+    assert.ok(start >= 0 && end > start)
+    assert.ok(schema.slice(schema.lastIndexOf(signature)).startsWith(pauseSql.slice(start, end)), name)
+  }
   if (process.env.INTERACT_PGLITE) {
     const { PGlite } = require(process.env.INTERACT_PGLITE)
     const db = new PGlite()

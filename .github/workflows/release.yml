@@ -71,12 +71,25 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Lint and typecheck
+        shell: bash
+        env:
+          BUILD_REF: ${{ inputs.ref }}
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
         run: |
           pnpm lint
           pnpm exec tsc -b
           node scripts/test-deployment-grants.cjs
           node scripts/test-classroom-broadcast.cjs
-          node scripts/test-assignment-repeats.cjs
+          # v1.12.0 predates the test update for the hotspot pause migration.
+          # Run the repaired test on that immutable tag's application source.
+          repeat_test=scripts/test-assignment-repeats.cjs
+          if [ "$BUILD_REF" = v1.12.0 ]; then
+            git fetch --no-tags origin "$WORKFLOW_SHA"
+            repeat_test=scripts/.release-test-assignment-repeats.cjs
+            git show "FETCH_HEAD:scripts/test-assignment-repeats.cjs" > "$repeat_test"
+            trap 'rm -f "$repeat_test"' EXIT
+          fi
+          node "$repeat_test"
           node --test scripts/test-hotspot-scoring.mjs
           node scripts/test-audio-immediate.cjs
           node scripts/test-detail-window-visibility.cjs
