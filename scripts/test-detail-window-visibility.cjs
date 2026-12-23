@@ -5,7 +5,7 @@ const vm = require('node:vm')
 const assert = require('node:assert/strict')
 const path = require('node:path')
 
-const source = fs.readFileSync(path.join(__dirname, '../electron/main.cjs'), 'utf8')
+const source = fs.readFileSync(path.join(__dirname, '../electron/main.cjs'), 'utf8').replaceAll('\r\n', '\n')
 const calls = []
 const mainWindow = {
   isDestroyed: () => false,
