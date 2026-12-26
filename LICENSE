@@ -33,6 +33,14 @@ For 4, a donation is not a licence and no receipt covers it. Building your own
 product out of this one requires a separate written licence granted by the
 author; ask first. The same applies to any commercial use not listed above.
 
+PUBLIC ATTRIBUTION
+
+If you publicly release or distribute a version that reuses or adapts
+InterAct source code, interface design, or assets, you must clearly credit
+the original author, Yujen Lien, on that version's About page or in its footer
+and include a link to the original project: https://github.com/lienyujen/InterAct
+This requirement is in addition to the license and Required Notice obligations.
+
 ---
 
 以下均屬商業用途，需取得商業授權：
@@ -49,6 +57,11 @@ author; ask first. The same applies to any commercial use not listed above.
 請先與作者聯絡。上述未列出的其他商業用途亦同。
 
 散布修改版本時，務必一併保留本 LICENSE 檔案與其中的 Required Notice: 版權標示。
+
+公開發布或散布沿用或改作 InterAct 程式碼、介面設計或素材的版本時，
+必須在該版本的「關於」頁面或頁尾清楚標註原作者 Yujen Lien，並附上原專案連結：
+https://github.com/lienyujen/InterAct
+這項署名要求與保留授權條款及 Required Notice 的義務均須遵守。
 
 ---
 

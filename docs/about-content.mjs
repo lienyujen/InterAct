@@ -46,6 +46,8 @@ export const pages = {
     paidTitle: '商業用途須取得授權', paidText: '補習班等營利教育、企業內訓與受企業委託授課的外部講師、收費線上課程、付費工作坊及研習，須依作者補充條款取得商業使用授權。',
     receipt: '上述商業教學與培訓用途採自由樂捐，無固定價目；依使用規模斟酌金額並保留付款收據作為授權證明。改作、重新品牌化或整合為自己的商業產品，不適用收據授權，須另取得作者書面同意；未列出的商業用途也請先聯絡作者。',
     donate: '商業授權 · PayPal', contact: '聯絡作者', legal: '閱讀完整授權原文', download: '下載 LICENSE 原文',
+    attribution: '公開發布或散布沿用或改作 InterAct 程式碼、介面設計或素材的版本時，必須在該版本的「關於」頁面或頁尾清楚標註原作者 Yujen Lien，並附上原專案連結。',
+    originalProject: 'InterAct 原專案',
     legalNote: '簡介用於協助閱讀，完整授權以 PolyForm Noncommercial 1.0.0 及作者補充說明為準。散布軟體時，請保留 LICENSE 與 Required Notice 著作權聲明。',
     faqTitle: '常見問題', faq: [
       ['學員需要安裝 App 嗎？', '不需要。使用手機、平板或電腦瀏覽器掃碼加入即可。'],
@@ -100,6 +102,8 @@ export const pages = {
     paidTitle: 'Commercial use requires authorization', paidText: 'For-profit tutoring, corporate training including commissioned external instructors, paid online courses, workshops and seminars require authorization under the author’s supplemental terms.',
     receipt: 'For those commercial teaching and training uses, the author accepts a voluntary donation scaled to use, with no fixed price; retain the payment receipt as proof of authorization. Rebranding, incorporating or distributing the software as a commercial product requires separate written permission, not a donation receipt. Contact the author for other commercial uses.',
     donate: 'Commercial authorization · PayPal', contact: 'Contact the author', legal: 'Read the complete license', download: 'Download the original LICENSE',
+    attribution: 'If you publicly release or distribute a version that reuses or adapts InterAct source code, interface design, or assets, clearly credit the original author, Yujen Lien, on that version’s About page or in its footer and include a link to the original project.',
+    originalProject: 'Original InterAct project',
     legalNote: 'This summary aids reading; the PolyForm Noncommercial 1.0.0 license and author’s supplemental terms govern. Preserve the LICENSE and Required Notice when distributing the software.',
     faqTitle: 'Common questions', faq: [
       ['Do learners need an app?', 'No. They join using a phone, tablet or computer browser.'],

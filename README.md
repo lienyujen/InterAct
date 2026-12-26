@@ -225,3 +225,4 @@ VITE_PUBLIC_APP_URL=https://你的帳號.github.io/你的repo
 除前三項純教學用途外，有其他授權需求或疑問，請直接與作者聯繫。
 
 散布修改版本時，務必一併保留 `LICENSE` 檔案與其中的 `Required Notice:` 版權標示。
+公開發布或散布沿用或改作 InterAct 程式碼、介面設計或素材的版本時，必須在該版本的「關於」頁面或頁尾清楚標註原作者 Yujen Lien，並附上[原專案連結](https://github.com/lienyujen/InterAct)。
