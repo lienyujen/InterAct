@@ -13,9 +13,11 @@ export function ParticipantGroupChoice({ state, participantId, locale, onChoose 
   const [error, setError] = useState('')
   const english = locale === 'en'
   const group = state.groups.find(item => item.id === state.members[participantId])
+  const choseThisRound = Boolean(state.chosen[participantId])
+  if (choseThisRound && group) return null
 
   async function choose(choice: { groupId?: string; name?: string }) {
-    if (busy || !state.round || state.chosen[participantId]) return
+    if (busy || !state.round || choseThisRound) return
     setBusy(true)
     setError('')
     try { await onChoose({ ...choice, round: state.round }) }
@@ -26,10 +28,8 @@ export function ParticipantGroupChoice({ state, participantId, locale, onChoose 
   return (
     <section className="panel participant-group-choice">
       <h2>{english ? 'Choose a group' : '選擇你的組別'}</h2>
-      {state.chosen[participantId] ? (
-        <p role="status">{group
-          ? <>{english ? 'Your group' : '你的組別'} · {group.icon} {group.name}</>
-          : (english ? 'Your teacher cleared your group.' : '老師已將你調整為未分組。')}</p>
+      {choseThisRound ? (
+        <p role="status">{english ? 'Your teacher cleared your group.' : '老師已將你調整為未分組。'}</p>
       ) : (
         <>
           <div className="participant-group-buttons">
