@@ -6,6 +6,7 @@ import { CustomQuizReviewPage } from './routes/CustomQuizReviewPage'
 import { HotspotReviewPage } from './routes/HotspotReviewPage'
 import { HomePage } from './routes/HomePage'
 import { JoinPage } from './routes/JoinPage'
+import { JoinDisplayPage } from './routes/JoinDisplayPage'
 import { ParticipantPage } from './routes/ParticipantPage'
 import { RosterPage } from './routes/RosterPage'
 import { PresenterNewPage } from './routes/PresenterNewPage'
@@ -25,6 +26,7 @@ function AppRoutes() {
   const location = useLocation()
   const returnFromSessionReport = useSessionReportBack()
   const isDesktop = Boolean(window.interactDesktop)
+  const isJoinDisplay = isDesktop && location.pathname === '/join-display'
   const isDesktopOverlay = location.pathname.startsWith('/desktop-overlay/')
   const isCustomQuizReview = location.pathname.startsWith('/custom-quiz-review/')
   const isHotspotReview = location.pathname.startsWith('/hotspot-review/')
@@ -39,7 +41,7 @@ function AppRoutes() {
 
   // A downloaded build has no project baked in, so ask the presenter for theirs
   // before anything else. Students arrive through a link that already carries one.
-  if (isDesktop && !isSupabaseConfigured) {
+  if (isDesktop && !isSupabaseConfigured && !isJoinDisplay) {
     return (
       <div className="desktop-shell">
         <DesktopWindowChrome confirmClose={false} />
@@ -50,7 +52,7 @@ function AppRoutes() {
 
   return (
     <div className={isDesktop ? 'desktop-shell' : undefined}>
-      {!isDesktopOverlay && !isDesktopPresenter && !isCustomQuizReview && !isHotspotReview && !isBoardReview && !isSubmissionReview && !isOrderingReview && !isRoster && !isCameraPoll && (
+      {!isJoinDisplay && !isDesktopOverlay && !isDesktopPresenter && !isCustomQuizReview && !isHotspotReview && !isBoardReview && !isSubmissionReview && !isOrderingReview && !isRoster && !isCameraPoll && (
         <DesktopWindowChrome
           confirmClose={!isWordCloud}
           onBack={isSessionReport ? returnFromSessionReport : undefined}
@@ -71,6 +73,7 @@ function AppRoutes() {
         <Route path="/roster/:sessionId" element={isDesktop ? <RosterPage /> : <Navigate to="/" replace />} />
         <Route path="/word-cloud/:sessionId" element={isDesktop ? <WordCloudPage /> : <Navigate to="/" replace />} />
         <Route path="/join/:sessionId" element={<JoinPage />} />
+        <Route path="/join-display" element={isDesktop ? <WindowErrorBoundary><JoinDisplayPage /></WindowErrorBoundary> : <Navigate to="/" replace />} />
         <Route path="/participant/:sessionId" element={<ParticipantPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

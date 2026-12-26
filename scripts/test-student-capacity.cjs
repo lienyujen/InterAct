@@ -10,7 +10,7 @@ function moduleAt(file, globals = {}) {
 }
 const { createClassroomReadCache, classroomRetryDelay } = moduleAt('src/lib/classroomReadCache.ts')
 const { screenDispatchQuestion, supportingScreenQuestion } = moduleAt('src/lib/screenDispatch.ts')
-const { classroomChanges } = moduleAt('src/lib/classroomBroadcast.ts')
+const { classroomChanges, classroomSessionProbeDelay } = moduleAt('src/lib/classroomBroadcast.ts')
 const text = fs.readFileSync('src/routes/ParticipantPage.tsx', 'utf8')
 const tree = ts.createSourceFile('page.tsx', text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
 const nodes = []
@@ -48,7 +48,7 @@ function client(index) {
               ? filters.id.map(id => ({ id, public_url: 'fixture.png' }))
               : { id: filters.id, public_url: 'fixture.png' }
           ) : []
-        return Promise.resolve({ data: structuredClone(data), error: null }).then(resolve)
+        return Promise.resolve({ data: structuredClone(data), error: context.failedTable === table ? new Error('fixture outage') : null }).then(resolve)
       } }
     return q
   }, functions: { invoke: async () => ({ data: { generating: true }, error: null }) } })
@@ -73,6 +73,8 @@ async function main() {
   now = 2001; await cache.read('screenshots:none', async () => { calls++; return { data: 'ready' } }, 60_000, 2000)
   assert.equal(calls, 5)
   assert.equal(classroomRetryDelay(0, 0), 1500); assert.equal(classroomRetryDelay(90_000, 1), 9500)
+  assert.equal(classroomSessionProbeDelay(false, 0), 20_000)
+  assert.equal(classroomSessionProbeDelay(true, 1), 105_000)
 
   const clients = Array.from({ length: 200 }, (_, i) => client(i))
   for (let tick = 0; tick < 60; tick++) {
@@ -86,6 +88,7 @@ async function main() {
   const discussion = client(998)
   discussion.session.current_question_id = 'new-poll'
   discussion.session.board_question_id = 'second-board'
+  discussion.context.failedTable = 'shared_contents'
   discussion.context.fixtureQuestions = [
     { id: 'old-poll', type: 'poll', status: 'stopped' },
     { id: 'first-board', type: 'board', status: 'active', screenshot_id: 'first-shot', share_screenshot: true },

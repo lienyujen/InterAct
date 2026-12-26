@@ -4,6 +4,10 @@ export const classroomBroadcastTables = new Set([
   'questions', 'screenshots', 'ai_summaries', 'shared_contents', 'session_events', 'participants',
 ])
 
+export function classroomSessionProbeDelay(realtimeReady: boolean, random = Math.random()) {
+  return realtimeReady ? 75_000 + random * 30_000 : 20_000 + random * 10_000
+}
+
 export function classroomChanges(client: SupabaseClient, sessionId: string, participantId: string, enabled: boolean) {
   const channel = client.channel(enabled ? `classroom-changes:${sessionId}` : `participant:${sessionId}:${participantId}`)
   if (!enabled) return channel

@@ -585,38 +585,47 @@ function createWordCloudWindow(sessionId) {
   })
 }
 
-function createQuestionDetailWindow(route, title) {
+function createQuestionDetailWindow(route, title, joinDisplay = false) {
+  const loadDetail = (window) => {
+    void loadAppRoute(window, route).catch(error => {
+      if (error?.code === 'ERR_ABORTED' || window.isDestroyed()) return
+      console.error('detail window navigation failed', { message: error?.message })
+      window.close()
+    })
+  }
+  const workArea = displayForBounds(safeBounds(mainWindow)).workArea
+  const bounds = fitAndCentre(
+    workArea,
+    Math.max(joinDisplay ? 0 : 800, Math.round(workArea.width * 0.8)),
+    Math.max(joinDisplay ? 0 : 600, Math.round(workArea.height * 0.8)),
+    joinDisplay ? 0 : 12,
+  )
   if (quizReviewWindow && !quizReviewWindow.isDestroyed()) {
     overlayVisibilitySuppressed = true
     overlayWindow?.hide()
     mainWindow?.hide()
-    loadAppRoute(quizReviewWindow, route)
+    loadDetail(quizReviewWindow)
     if (quizReviewWindow.isMinimized()) quizReviewWindow.restore()
+    if (joinDisplay) {
+      quizReviewWindow.setMinimumSize(0, 0)
+      quizReviewWindow.setBounds(bounds)
+    } else {
+      quizReviewWindow.setMinimumSize(760, 520)
+    }
     quizReviewWindow.show()
     quizReviewWindow.moveTop()
     quizReviewWindow.focus()
     return
   }
 
-  const workArea = displayForBounds(safeBounds(mainWindow)).workArea
-  const { x, y, width, height } = fitAndCentre(
-    workArea,
-    Math.max(800, Math.round(workArea.width * 0.8)),
-    Math.max(600, Math.round(workArea.height * 0.8)),
-    12,
-  )
-
   overlayVisibilitySuppressed = true
   overlayWindow?.hide()
   mainWindow?.hide()
 
   const nextQuizReviewWindow = new BrowserWindow({
-    x,
-    y,
-    width,
-    height,
-    minWidth: 760,
-    minHeight: 520,
+    ...bounds,
+    minWidth: joinDisplay ? 0 : 760,
+    minHeight: joinDisplay ? 0 : 520,
     frame: false,
     show: false,
     resizable: true,
@@ -636,7 +645,7 @@ function createQuestionDetailWindow(route, title) {
   applyTaskbarIdentity(nextQuizReviewWindow)
   configureWebContents(nextQuizReviewWindow)
   nextQuizReviewWindow.setAlwaysOnTop(true, TOPMOST_LEVEL, QUIZ_REVIEW_RELATIVE_LEVEL)
-  loadAppRoute(nextQuizReviewWindow, route)
+  loadDetail(nextQuizReviewWindow)
   // A detail window that dies takes the presenter's controls with it, because
   // they were hidden to make room for it — so the presenter is left with no
   // window at all and calls it a crash. None of this should ever fire; if it
@@ -904,6 +913,15 @@ ipcMain.handle('window:return-from-session-report', async (event) => {
 })
 ipcMain.handle('window:open-roster', (_event, sessionId) => {
   createRosterWindow(sessionId)
+})
+ipcMain.handle('window:open-join-display', (event, joinUrl) => {
+  if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents ||
+      event.senderFrame !== event.sender.mainFrame ||
+      !/^#\/presenter\/[a-f\d-]{36}(?:\?|$)/i.test(new URL(event.sender.getURL()).hash)) return
+  const url = typeof joinUrl === 'string' && joinUrl.length <= 2048 ? URL.parse(joinUrl) : null
+  if (!url || !['https:', 'http:'].includes(url.protocol)) throw new Error('加入場次網址不正確。')
+  const search = new URLSearchParams({ url: url.href })
+  createQuestionDetailWindow(`/join-display?${search}`, 'InterAct 加入場次', true)
 })
 
 ipcMain.handle('window:open-word-cloud', (_event, sessionId) => {

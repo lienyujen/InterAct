@@ -24,7 +24,7 @@ export function SentenceOrder({ words, disabled, onChange }: Props) {
   latest.current = { pool, answer }
 
   useEffect(() => {
-    setPool(words)
+    setPool(JSON.parse(signature) as string[])
     setAnswer([])
   }, [signature])
 

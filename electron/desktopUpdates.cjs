@@ -56,13 +56,20 @@ async function downloadRelease(release, filename, fetchAsset = fetch) {
 async function prepareWindowsUpdate(directory, archive, executable, helperExit) {
   const script = await fs.readFile(path.join(__dirname, 'installWindowsUpdate.ps1'), 'utf8')
   await fs.writeFile(path.join(directory, 'job.json'), JSON.stringify({ archive, executable, pid: process.pid }), 'utf8')
+  await fs.writeFile(path.join(directory, 'installWindowsUpdate.ps1'), script, 'utf8')
   const system = process.env.SystemRoot || 'C:\\Windows'
-  const powershell = path.join(system, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
-  const child = spawn(powershell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
-    cwd: directory, detached: true, stdio: 'ignore', windowsHide: true,
+  // Detach the launcher so the helper can outlive Electron. Windows PowerShell
+  // 5.1 exits without executing commands when detached directly.
+  const launcher = path.join(system, 'System32', 'cmd.exe')
+  const bootstrap = "& ([ScriptBlock]::Create([IO.File]::ReadAllText((Join-Path (Get-Location).ProviderPath 'installWindowsUpdate.ps1'))))"
+  const encoded = Buffer.from(bootstrap, 'utf16le').toString('base64')
+  const command = `""%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoProfile -NonInteractive -EncodedCommand ${encoded}"`
+  const child = spawn(launcher, ['/d', '/s', '/c', command], {
+    cwd: directory, detached: true, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true,
   })
   let stopped = false
-  child.on('error', () => { stopped = true })
+  let failedToStart = false
+  child.on('error', () => { stopped = true; failedToStart = true })
   child.on('exit', () => { stopped = true; helperExit() })
   child.unref()
   const expires = Date.now() + 120_000
@@ -73,7 +80,9 @@ async function prepareWindowsUpdate(directory, archive, executable, helperExit) 
     }
     await fs.writeFile(path.join(directory, 'cancel'), '')
     const reason = await fs.readFile(path.join(directory, 'error.txt'), 'utf8').catch(() => '')
-    throw new Error(reason.trim() || '無法準備 Windows 更新。請確認安裝資料夾可寫入後再試。')
+    if (reason.trim()) throw new Error(reason.trim())
+    if (failedToStart) throw new Error('無法啟動 Windows 更新程式。')
+    throw new Error(stopped ? 'Windows 更新程式提前結束，請再試一次。' : '準備 Windows 更新逾時，請再試一次。')
   } catch (error) {
     if (!stopped) child.kill()
     throw error

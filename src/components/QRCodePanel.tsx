@@ -4,19 +4,21 @@ import type { HTMLAttributes } from 'react'
 
 type Props = {
   joinUrl: string
+  onExpand: () => void
   onClose?: () => void
   onMinimize?: () => void
   qrInteractionProps?: Pick<HTMLAttributes<HTMLDivElement>, 'onDoubleClick'>
 }
 
-export function QRCodePanel({ joinUrl, onClose, onMinimize, qrInteractionProps }: Props) {
+export function QRCodePanel({ joinUrl, onExpand, onClose, onMinimize, qrInteractionProps }: Props) {
   return (
     <section className="panel qr-panel">
       <div className="panel-heading">
         <h2>
-          <span className="heading-icon">
-            <QrCode size={16} />
-          </span>加入場次
+          <button className="qr-expand-button" type="button" disabled={!joinUrl} title="放大加入場次 QR Code" onClick={onExpand}>
+            <QrCode size={16} aria-hidden="true" />
+            加入場次
+          </button>
         </h2>
         {(onMinimize || onClose) && (
           <div

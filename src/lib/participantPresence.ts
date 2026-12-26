@@ -21,6 +21,9 @@ export function trackParticipantPresence({ sessionId, participantId, participant
   let stopped = false
   let sending = false
   let finalPending = false
+  let finalSent = false
+  let lastSentAt = -Infinity
+  let returnTimer: number | undefined
   // Restarts whenever they leave, so it measures one unbroken stretch of
   // attention rather than the total time they happened to be present.
   let focusedSince = document.visibilityState === 'visible' ? Date.now() : 0
@@ -32,11 +35,14 @@ export function trackParticipantPresence({ sessionId, participantId, participant
   }
 
   const send = async (keepalive = false) => {
+    if (keepalive && finalSent) return
     if (sending) {
       if (keepalive) finalPending = true
       return
     }
     sending = true
+    if (keepalive) finalSent = true
+    lastSentAt = Date.now()
     settle()
     const unfocusedMs = unreportedMs
     unreportedMs = 0
@@ -66,6 +72,7 @@ export function trackParticipantPresence({ sessionId, participantId, participant
   }
 
   const onVisibility = () => {
+    window.clearTimeout(returnTimer)
     if (document.visibilityState === 'hidden') {
       if (!hiddenSince) hiddenSince = Date.now()
       focusedSince = 0
@@ -75,13 +82,19 @@ export function trackParticipantPresence({ sessionId, participantId, participant
     focusedSince = Date.now()
     // Report as soon as they come back, so a long absence is not held until the
     // next beat — or lost entirely if they close the tab first.
-    void send()
+    if (navigator.onLine === false) return
+    const delay = 5000 - (Date.now() - lastSentAt)
+    if (delay > 0) {
+      returnTimer = window.setTimeout(() => { if (!stopped && navigator.onLine !== false) void send() }, delay)
+    } else void send()
   }
+  const onPageShow = () => { finalSent = false }
 
   const timer = window.setInterval(() => { if (!stopped && navigator.onLine !== false && document.visibilityState !== 'hidden') void send() }, HEARTBEAT_MS + Math.random() * 15_000)
   const onPageHide = () => { if (!stopped) void send(true) }
   document.addEventListener('visibilitychange', onVisibility)
   window.addEventListener('pagehide', onPageHide)
+  window.addEventListener('pageshow', onPageShow)
   const initialTimer = window.setTimeout(() => {
     if (!stopped && navigator.onLine !== false && document.visibilityState !== 'hidden') void send()
   }, 5000 + Math.random() * 10000)
@@ -90,8 +103,10 @@ export function trackParticipantPresence({ sessionId, participantId, participant
     stopped = true
     window.clearInterval(timer)
     window.clearTimeout(initialTimer)
+    window.clearTimeout(returnTimer)
     document.removeEventListener('visibilitychange', onVisibility)
     window.removeEventListener('pagehide', onPageHide)
+    window.removeEventListener('pageshow', onPageShow)
     void send(true)
   }
 }

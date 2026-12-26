@@ -258,9 +258,11 @@ async function main() {
   ownApi.useMyStanding('class', 'p0', () => handSyncs++)
   const scores = ownBindings.find(binding => binding.filter.event === 'standings').callback
   scores({ payload: actualStandingPayload })
-  assert.equal(ownUpdates.at(-1).score, rosterScore, 'Actual presenter payload must reach the student standing hook')
-  scores({ payload: { sentAt: Date.now() + 200, rows: [{ id: 'p0', score: 12 }] } })
-  scores({ payload: { sentAt: 100, rows: [{ id: 'p0', score: 3 }] } })
+  assert.equal(ownUpdates.at(-1).row.score, rosterScore, 'Actual presenter payload must reach the student standing hook')
+  scores({ payload: { sentAt: Date.now() + 300, rows: [{ id: 'another-student', score: 40, badges: [] }] } })
+  assert.equal(ownUpdates.length, 1, 'A partial broadcast cannot clear the current score')
+  scores({ payload: { sentAt: Date.now() + 200, rows: [{ id: 'p0', score: 12, badges: [] }] } })
+  scores({ payload: { sentAt: 100, rows: [{ id: 'p0', score: 3, badges: [] }] } })
   assert.equal(ownUpdates.length, 2, 'out-of-order broadcasts cannot roll back scores')
   const hands = ownBindings.find(binding => binding.filter.event === 'hands_lowered').callback
   hands({ payload: { participantId: 'another-student' } }); assert.equal(handSyncs, 0)

@@ -77,6 +77,7 @@ async function main() {
   const timer = { pageVisible: true, liveSessionId: 'session', participantToken: 'token', question: { type: 'custom_quiz' },
     quizData: null, quizLoadError: '503', quizWaiting: true, navigator: { onLine: true }, Date,
     classroomRetryDelay: () => 1500, setTimeout: (fn, ms) => { tick = fn; delay = ms; return 1 }, clearTimeout() {},
+    readCache: { current: { invalidate: key => assert.equal(key, 'answers:quiz') } },
     loadAll: async () => { loads++ }, useEffect: fn => fn() }
   vm.runInNewContext(compile(effect.getText(participant.tree)), timer)
   assert.equal(delay, 10_000, 'Transient error retries must back off')

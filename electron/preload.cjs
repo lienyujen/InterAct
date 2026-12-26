@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld('interactDesktop', {
   returnFromSessionReport: () => ipcRenderer.invoke('window:return-from-session-report'),
   openWordCloud: (sessionId) => ipcRenderer.invoke('window:open-word-cloud', sessionId),
   openRoster: (sessionId) => ipcRenderer.invoke('window:open-roster', sessionId),
+  openJoinDisplay: (joinUrl) => ipcRenderer.invoke('window:open-join-display', joinUrl),
   openCustomQuizReview: (sessionId, questionId) => ipcRenderer.invoke('window:open-custom-quiz-review', sessionId, questionId),
   openHotspotReview: (sessionId, questionId) => ipcRenderer.invoke('window:open-hotspot-review', sessionId, questionId),
   openBoardReview: (sessionId, questionId) => ipcRenderer.invoke('window:open-board-review', sessionId, questionId),

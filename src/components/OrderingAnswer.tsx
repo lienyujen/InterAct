@@ -25,7 +25,7 @@ export function OrderingAnswer({ items, sentenceMode, locale, busy, onSubmit }: 
   // question object every time realtime fires, so depending on the array itself
   // would throw away a half-finished drag each time another student answered.
   const signature = JSON.stringify(items)
-  useEffect(() => { setOrder(items) }, [signature])
+  useEffect(() => { setOrder(JSON.parse(signature) as string[]) }, [signature])
 
   // A rebuilt sentence gets the sentence layout: the pieces in a bank above and
   // the line being built below, reading across the way it will finally read.

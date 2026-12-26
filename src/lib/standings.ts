@@ -269,7 +269,7 @@ export function useStandingsBroadcast(sessionId: string, presenceKey: string, gr
 // Runs on each student's page. One channel, no queries, and nothing arrives
 // that is not about this class.
 export function useMyStanding(sessionId: string, participantId: string | null, onHandsLowered?: () => void) {
-  const [standing, setStanding] = useState<Standing | null>(null)
+  const [standing, setStanding] = useState<{ sessionId: string; row: Standing } | null>(null)
   const handsLoweredRef = useRef(onHandsLowered)
   handsLoweredRef.current = onHandsLowered
 
@@ -277,17 +277,22 @@ export function useMyStanding(sessionId: string, participantId: string | null, o
     if (!sessionId || !participantId) return
     const supabase = requireSupabase()
     const channel = supabase.channel(CHANNEL(sessionId))
+    let active = true
     let newest = 0
 
     channel.on('broadcast', { event: 'standings' }, (message) => {
+      if (!active) return
       const payload = message.payload as { rows?: Standing[]; sentAt?: number } | undefined
       if (typeof payload?.sentAt === 'number' && payload.sentAt < newest) return
-      if (typeof payload?.sentAt === 'number') newest = payload.sentAt
       const rows = payload?.rows
       if (!Array.isArray(rows)) return
-      setStanding(rows.find((row) => row.id === participantId) || null)
+      const row = rows.find((entry) => entry?.id === participantId)
+      if (!row || !Number.isFinite(row.score) || !Array.isArray(row.badges)) return
+      if (typeof payload?.sentAt === 'number') newest = payload.sentAt
+      setStanding({ sessionId, row })
     })
     channel.on('broadcast', { event: 'hands_lowered' }, message => {
+      if (!active) return
       const target = (message.payload as { participantId?: unknown } | undefined)?.participantId
       if (target === '' || target === participantId) handsLoweredRef.current?.()
     })
@@ -296,8 +301,8 @@ export function useMyStanding(sessionId: string, participantId: string | null, o
     // page that has just opened is answered without asking.
     channel.subscribe()
 
-    return () => { void supabase.removeChannel(channel) }
+    return () => { active = false; void supabase.removeChannel(channel) }
   }, [participantId, sessionId])
 
-  return standing
+  return standing?.sessionId === sessionId && standing.row.id === participantId ? standing.row : null
 }

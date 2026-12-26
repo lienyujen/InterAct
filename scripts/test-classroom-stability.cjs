@@ -49,12 +49,13 @@ async function main() {
   let interval
   let calls = 0
   let concurrent = 0
+  let now = 1
   let maximum = 0
   const resolves = []
   const options = []
   const window = { ...events(), setTimeout: () => 2, clearTimeout() {}, setInterval: fn => { interval = fn; return 1 }, clearInterval: () => { interval = null } }
   const { trackParticipantPresence } = load('src/lib/participantPresence.ts', {
-    document, window, Date, navigator: { onLine: true },
+    document, window, Date: class extends Date { static now() { return now } }, navigator: { onLine: true },
     require: () => ({ requireSupabase: () => ({ functions: { invoke: (_name, option) => {
       calls++; concurrent++; maximum = Math.max(maximum, concurrent); options.push(option)
       return new Promise(resolve => resolves.push(result => { concurrent--; resolve(result) }))
@@ -69,8 +70,10 @@ async function main() {
   document.visibilityState = 'hidden'; document.fire('visibilitychange')
   interval(); interval()
   assert.equal(calls, 1, 'background must stop heartbeat polling')
+  now += 5000
   document.visibilityState = 'visible'; document.fire('visibilitychange')
   assert.equal(calls, 2, 'returning to the page reports presence')
+  window.fire('pagehide')
   cleanup()
   assert.equal(window.count('pagehide'), 0)
   assert.equal(document.count('visibilitychange'), 0)
@@ -81,6 +84,80 @@ async function main() {
   window.fire('pagehide')
   assert.equal(calls, 3, 'removed listener cannot send again')
   assert.equal(maximum, 1)
+
+  let handleRow, handleStatus, dispose, pendingProfile, lastAnonymity
+  const { useSessionAnonymity: renderAnonymity } = load('src/lib/useSessionAnonymity.ts', {
+    require: name => name === 'react' ? {
+      useState: () => [null, state => { lastAnonymity = state.anonymous }],
+      useEffect: run => { dispose = run() },
+    } : {
+      requireSupabase: () => ({
+        channel: () => ({
+          on(_type, _filter, handler) { handleRow = handler; return this },
+          subscribe(handler) { handleStatus = handler; return this },
+        }),
+        removeChannel() {},
+        from: () => ({
+          select() { return this }, eq() { return this },
+          maybeSingle: () => new Promise(resolve => { pendingProfile = resolve }),
+        }),
+      }),
+    },
+  })
+  assert.equal(renderAnonymity('test', 'quiz'), true, 'Names start hidden before the first read')
+  handleStatus('SUBSCRIBED')
+  handleRow({ new: { anonymous_enabled: true } })
+  pendingProfile({ data: { anonymous_enabled: false } })
+  await flush()
+  assert.equal(lastAnonymity, true, 'An older profile result must not undo the latest anonymous switch')
+  handleRow({ new: { anonymous_enabled: false } })
+  assert.equal(lastAnonymity, false)
+  handleStatus('CHANNEL_ERROR')
+  assert.equal(lastAnonymity, true, 'Names stay hidden until a disconnected review gets fresh state')
+  dispose()
+
+  if (process.env.INTERACT_PGLITE) {
+    const { PGlite } = require(process.env.INTERACT_PGLITE)
+    const db = new PGlite()
+    try {
+      const schema = fs.readFileSync('supabase/schema.sql', 'utf8')
+      for (const table of ['sessions', 'participants', 'participant_session_keys', 'screenshots', 'questions', 'answers']) {
+        const definition = new RegExp(`create table if not exists public\\.${table} \\([\\s\\S]*?\\n\\);`).exec(schema)
+        assert(definition, table)
+        await db.exec(definition[0])
+      }
+      await db.exec(`
+        create role service_role; create role anon; create role authenticated;
+        alter table sessions add classroom_groups jsonb, add classroom_group_revision integer not null default 0;
+        alter table questions add target_participant_ids uuid[];
+      `)
+      const start = schema.indexOf('alter table public.participants add column if not exists device_count')
+      const end = schema.indexOf('create or replace function interact_private.valid_group_member', start)
+      await db.exec(schema.slice(start, end))
+      const id = (await db.query("insert into sessions(title,code) values ('fixture','fixture') returning id")).rows[0].id
+      const join = async (name, device) => (await db.query('select join_classroom_device($1,$2,$3,$4) row', [id, name, device, device + '-token'])).rows[0].row
+      const first = await join('同名學員', 'one')
+      const merged = await join(' 同名學員 ', 'two')
+      assert.equal(merged.id, first.id)
+      assert.equal(merged.device_count, 2)
+      await db.query("update sessions set classroom_groups=jsonb_build_object('members',jsonb_build_object($2::text,'group-a')) where id=$1", [id, first.id])
+      const questionId = (await db.query("insert into questions(session_id,type,target_participant_ids) values ($1,'poll',array[$2]::uuid[]) returning id", [id, first.id])).rows[0].id
+      await db.query("insert into answers(session_id,question_id,participant_id,participant_name,answer_value) values ($1,$2,$3,'同名學員','A')", [id, questionId, first.id])
+      assert.equal((await db.query('select split_classroom_devices($1,$2) moved', [id, first.id])).rows[0].moved, 1)
+      const second = await join('同名學員', 'two')
+      assert.notEqual(second.id, first.id)
+      assert.equal((await join('同名學員', 'one')).id, first.id)
+      const question = (await db.query('select target_participant_ids from questions where id=$1', [questionId])).rows[0]
+      assert.deepEqual(question.target_participant_ids, [first.id, second.id])
+      const group = (await db.query("select classroom_groups->'members' as members from sessions where id=$1", [id])).rows[0]
+      assert.equal(group.members[second.id], 'group-a')
+      const answers = await db.query('select participant_id from answers where question_id=$1', [questionId])
+      assert.deepEqual(answers.rows.map(row => row.participant_id), [first.id])
+      console.log('PASS: same-name devices merge, split into the same active group, and retain prior answers on the original participant')
+    } finally {
+      await db.close()
+    }
+  }
 
   const { createCoalescedLoader } = load('src/lib/coalescedLoad.ts')
   const refresh = createCoalescedLoader()

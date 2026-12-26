@@ -62,6 +62,7 @@ async function main() {
   const handlers = [], calls = []
   const channel = { on: (kind, filter, handler) => { handlers.push({ filter, handler }); return channel }, subscribe: () => channel }
   const context = { isSupabaseConfigured: true, pageVisible: true, sessionId: 'this-class', participantId: 'student', sessionGone: false,
+    sessionRealtimeReady: { current: false }, rescheduleSessionProbe: { current: null }, classroomReconnect: { current: null },
     requireSupabase: () => ({ channel: () => channel, removeChannel: () => calls.push('cleanup') }),
     scheduleLoad: () => {}, markSessionGone: () => calls.push('gone'), useEffect: fn => { context.cleanup = fn() },
   }

@@ -124,14 +124,14 @@ export function AppUpdates() {
             onCancel={(event) => { event.preventDefault(); close() }}>
             <h2 id="app-update-title">{t('檢查更新')}</h2>
             <section>
-              <h3>{t('桌面程式')} · v{version}</h3>
+              <h3>InterAct · v{version}</h3>
               {!supported ? <p>{t('這個安裝版本請到 GitHub 下載更新。')} <a href="https://github.com/lienyujen/InterAct/releases" target="_blank" rel="noreferrer">GitHub Releases</a></p>
-                : release.status === 'checking' ? <p role="status">{t('正在檢查桌面程式…')}</p>
+                : release.status === 'checking' ? <p role="status">{t('正在檢查 InterAct…')}</p>
                 : release.status === 'error' ? <p role="alert" className="error">{t(release.message)}</p>
                 : available ? <div>
                   <p>v{available.version} · {available.assetName} · {Math.ceil(available.size / 1024 ** 2)} MB</p>
                   <p className="muted">{t(desktop.platform === 'win32'
-                    ? '下載完成後，InterAct 會關閉、覆蓋原資料夾的程式檔並重開。你的 .env 和 InterAct.config.json 會保留。'
+                    ? '下載完成後InterAct會關閉、覆蓋原資料夾的程式檔並重新開啟，您的資料都在，不用擔心。'
                     : '下載完成後會開啟 DMG。請依畫面把新版拖到「應用程式」。')}</p>
                   <button type="button" disabled={Boolean(busy)} onClick={() => void install(available)}>
                     {t(busy === 'desktop' ? '正在下載及驗證…' : desktop.platform === 'win32' ? '下載並更新' : '下載並開啟 DMG')}

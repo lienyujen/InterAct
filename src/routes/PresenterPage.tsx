@@ -2196,6 +2196,9 @@ export function PresenterPage() {
         <aside className="qr-floating">
           <QRCodePanel
             joinUrl={joinUrl}
+            onExpand={() => void window.interactDesktop?.openJoinDisplay(joinUrl).catch(error => {
+              setAnalysisError(error instanceof Error ? error.message : '無法放大加入場次 QR Code。')
+            })}
             onClose={window.interactDesktop ? () => setCloseConfirmOpen(true) : undefined}
             onMinimize={window.interactDesktop ? () => window.interactDesktop?.minimize() : undefined}
             qrInteractionProps={{

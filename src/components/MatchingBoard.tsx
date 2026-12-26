@@ -24,8 +24,9 @@ export function MatchingBoard({ prompts, choices, disabled, onChange }: Props) {
   latest.current = { bank, slots }
 
   useEffect(() => {
-    setBank(choices)
-    setSlots(prompts.map(() => ''))
+    const [nextPrompts, nextChoices] = JSON.parse(signature) as [string[], string[]]
+    setBank(nextChoices)
+    setSlots(nextPrompts.map(() => ''))
   }, [signature])
 
   useEffect(() => { onChange(slots) }, [slots, onChange])

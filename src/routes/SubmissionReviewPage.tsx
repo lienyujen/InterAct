@@ -5,6 +5,7 @@ import { isImageFileName } from '../lib/fileKinds'
 import { useParams, useSearchParams } from 'react-router-dom'
 import { getPresenterToken } from '../lib/presenterAuth'
 import { requireSupabase } from '../lib/supabase'
+import { useSessionAnonymity } from '../lib/useSessionAnonymity'
 import type { FileResponse, Question } from '../types'
 
 const verdictLabels: Record<string, string> = {
@@ -23,7 +24,7 @@ export function SubmissionReviewPage() {
   const [question, setQuestion] = useState<Question | null>(null)
   const [responses, setResponses] = useState<FileResponse[]>([])
   const [params] = useSearchParams()
-  const [sessionAnonymous, setSessionAnonymous] = useState(true)
+  const sessionAnonymous = useSessionAnonymity(sessionId, `submission:${questionId}`)
   const [anonymous, setAnonymous] = useState(false)
   const [selected, setSelected] = useState<string | null>(null)
   const selectedId = selected ?? params.get('response')
@@ -37,18 +38,16 @@ export function SubmissionReviewPage() {
       return
     }
     const supabase = requireSupabase()
-    const [{ data: questionRow }, { data, error: loadError }, { data: session }] = await Promise.all([
+    const [{ data: questionRow }, { data, error: loadError }] = await Promise.all([
       supabase.from('questions').select('*').eq('id', questionId).maybeSingle(),
       supabase.functions.invoke('presenter-action', {
         body: { action: 'get_file_responses', sessionId, presenterToken, questionId },
       }),
-      supabase.from('sessions').select('anonymous_enabled').eq('id', sessionId).maybeSingle(),
     ])
     if (loadError) {
       setError(data?.message || '無法載入這一題的作答。')
       return
     }
-    setSessionAnonymous(session?.anonymous_enabled ?? true)
     if (questionRow) setQuestion(questionRow as Question)
     setResponses((data?.responses || []) as FileResponse[])
     setError('')
@@ -59,13 +58,8 @@ export function SubmissionReviewPage() {
     // Students keep handing in while the window is open, and the teacher keeps
     // marking from the panel behind it; both should show up here.
     const timer = window.setInterval(() => void load(), 4000)
-    const supabase = requireSupabase()
-    const channel = supabase.channel('submission-review:' + questionId)
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'sessions', filter: 'id=eq.' + sessionId }, ({ new: row }) => {
-        if (typeof row.anonymous_enabled === 'boolean') setSessionAnonymous(row.anonymous_enabled)
-      }).subscribe()
-    return () => { window.clearInterval(timer); void supabase.removeChannel(channel) }
-  }, [load, questionId, sessionId])
+    return () => window.clearInterval(timer)
+  }, [load])
 
   // One entry per page, grouped so a student's own pages stay together and the
   // mark that covers them all travels with each one.

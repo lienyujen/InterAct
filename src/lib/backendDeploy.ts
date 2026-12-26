@@ -182,7 +182,8 @@ export async function verifyBackend(ref: string, token: string) {
               'audio_responses','shared_files','file_responses','participant_points',
               'board_posts','board_reactions','question_keys','ai_summaries','exit_tickets',
               'shared_contents','quizzes','quiz_items','quiz_item_keys','quiz_attempts',
-              'quiz_item_answers','caption_segments','session_events','written_question_keys','written_answer_grades')
+              'quiz_item_answers','caption_segments','session_events','written_question_keys','written_answer_grades',
+              'hotspot_pins','hotspot_scorecards')
             and (not has_schema_privilege('service_role', 'public', 'USAGE')
               or exists (select 1 from unnest(array['SELECT','INSERT','UPDATE','DELETE']) p
                 where not has_table_privilege('service_role', format('public.%I', t.table_name), p)))) as missing_grants,

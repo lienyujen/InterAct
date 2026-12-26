@@ -109,6 +109,7 @@ async function main() {
   const pending=new Map();let seq=0,reads=0,cleanup
   const context={useEffect:fn=>{cleanup=fn()},audioWaiting:true,pageVisible:true,participantToken:'token',question:{id:qid},
     navigator:{onLine:true},loadAll:async()=>{reads++},Math:{random:()=>.5},
+    readCache:{current:{invalidate:key=>assert.equal(key,'answers:audio')}},
     setTimeout:(fn,delay)=>{assert.ok(delay>=5000);pending.set(++seq,fn);return seq},clearTimeout:id=>pending.delete(id)}
   vm.runInNewContext(compile(effect.getText(tree)),context)
   const run=pending.get(seq);pending.delete(seq);await run();assert.equal(reads,1);assert.equal(pending.size,1)
