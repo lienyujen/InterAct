@@ -47,7 +47,7 @@ export function QuizAnswerEditor({ showAnswers, busyItemId, draftAnswers, result
         return (
           <article className="presenter-quiz-review-item" key={item.id}>
             <div className="presenter-quiz-question-heading">
-              <span>{results.quiz?.original_exam?.items[index]?.number || index + 1}</span>
+              <span>{results.quiz?.original_exam?.items[index]?.originalNumber || results.quiz?.original_exam?.items[index]?.number || index + 1}</span>
               <strong>{item.prompt_text}</strong>
               {!survey && <small>{item.points} 分</small>}
             </div>
@@ -150,7 +150,7 @@ export function CustomQuizResult({ anonymousEnabled, question, results, onlineCo
   }
   const survey = results.quiz.graded === false
   const collectOnly = results.quiz.original_exam?.collectOnly
-  const graded = results.attempts.filter((attempt) => attempt.status === 'graded')
+  const graded = results.attempts.filter((attempt) => attempt.status === 'graded' && attempt.total_score !== null)
   const grading = results.attempts.filter((attempt) => attempt.status === 'grading')
   const average = graded.length
     ? graded.reduce((sum, attempt) => sum + (attempt.total_score || 0), 0) / graded.length
@@ -223,7 +223,7 @@ export function CustomQuizResult({ anonymousEnabled, question, results, onlineCo
       <div className="quiz-attempt-list">
         {results.attempts.map((attempt, index) => (
           <article key={attempt.id}>
-            <div><strong>{anonymousEnabled ? `匿名學員 ${index + 1}` : attempt.participant_name}</strong><span>{survey || collectOnly ? '已送出' : attempt.status === 'graded' ? `${attempt.total_score}/${attempt.max_score}` : attempt.status === 'failed' ? '評分失敗' : '評分中'}</span></div>
+            <div><strong>{anonymousEnabled ? `匿名學員 ${index + 1}` : attempt.participant_name}</strong><span>{survey || collectOnly ? '已送出' : attempt.status === 'graded' ? attempt.total_score === null ? '已收件，待檢視' : `${attempt.total_score}/${attempt.max_score}` : attempt.status === 'failed' ? '評分失敗' : '評分中'}</span></div>
             {attempt.feedback?.zh_tw && <p>{attempt.feedback.zh_tw}</p>}
           </article>
         ))}

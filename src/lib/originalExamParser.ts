@@ -1,6 +1,7 @@
 import { originalExamPoints, type OriginalExam } from '../../supabase/functions/_shared/original-exam.ts'
 import type { QuizPreview, QuizPreviewItem } from '../../supabase/functions/_shared/original-exam-draft.ts'
 import { originalExamText } from './originalExamText.ts'
+import type { VisualBlock } from './visualOriginalExam.ts'
 
 export type Line = { text: string; x: number; y: number }
 export type ParsedPage = { number: number; width: number; height: number; lines: Line[] }
@@ -9,6 +10,9 @@ export type OriginalExamPreview = {
   layout: OriginalExam
   answerSeconds: number | null
   excludedPages: number[]
+  visualBlocks?: VisualBlock[]
+  visualAnswerKey?: string
+  visualBackendPending?: boolean
 }
 
 const keyHeading = /^(?:(?:[一二三四五六七八九十]+|\d{1,2})[、.]\s*)?(?:[【[]\s*)?(?:(?:參考|参考|標準|标准|正確|正确)?(?:答案|解答)(?:(?:與|与|及|和)(?:原題對照|原题对照|評分(?:提示|標準|說明)?|评分(?:提示|标准|说明)?|解析)|對照表|对照表|速查表|解析|表)?|(?:模範|模范)?(?:解答|正答|正解)(?:例|一覧|と解説|・解説|と採点基準)?|answer keys?|answers(?: and explanations)?|solutions)\s*[】\]]?\s*(?::\s*(.*))?$/i

@@ -292,7 +292,8 @@ Deno.serve(async (req) => {
         const { data: item, error: lookupError } = await supabase.from('quiz_items').select('id,position')
           .eq('quiz_id', quiz.id).eq('id', validUuid(input.itemId) ? input.itemId : quiz.id).maybeSingle()
         if (lookupError) throw lookupError
-        if (!item || !quiz.original_exam?.items?.[item.position - 1]?.handwriting) {
+        const layout = item && quiz.original_exam?.items?.[item.position - 1]
+        if (!layout || (!layout.handwriting && !layout.workings)) {
           return jsonResponse({ message: '這一題未開啟手寫作答。' }, 400)
         }
         const { data: submitted, error } = await supabase.from('quiz_attempts').select('id')
@@ -338,7 +339,7 @@ Deno.serve(async (req) => {
           const imagePath = submitted.imagePath
           if (imagePath) {
             const prefix = handwritingPrefix(item.id)
-            if (!layout?.handwriting || !imagePath.startsWith(prefix)
+            if ((!layout?.handwriting && !layout?.workings) || !imagePath.startsWith(prefix)
               || !/^[a-f\d-]{36}\.(jpg|png|webp)$/i.test(imagePath.slice(prefix.length))
               || !(await supabase.storage.from('interact-exam-answers').exists(imagePath)).data) {
               return jsonResponse({ message: `第 ${layout?.number || item.position} 題的手寫圖片未上傳成功。` }, 400)

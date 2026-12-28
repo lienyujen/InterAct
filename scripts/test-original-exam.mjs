@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
+import { runInNewContext } from 'node:vm'
 import { parseOriginalExamPages } from '../src/lib/originalExamParser.ts'
+import { flattenVisualExam, visualOriginalBlocks } from '../src/lib/visualOriginalExam.ts'
 import { normalizeExamSuggestions } from '../supabase/functions/_shared/original-exam-answers.ts'
 import { originalExamNeedsAnswer, validOriginalExamItems } from '../supabase/functions/_shared/original-exam-draft.ts'
 
@@ -28,8 +30,67 @@ const suggestions = normalizeExamSuggestions(exam.draft.items.map((item, index) 
 })
 assert.deepEqual(suggestions.map(item => item.handwriting), [true, false])
 
+const layoutLines = (texts, x) => texts.map(([text, y, blanks]) => ({ text, x, y, blanks }))
+const visual = visualOriginalBlocks([
+  { number: 1, columns: [
+    layoutLines([['數學試卷', .07], ['一、計算題 (每題 4 分,共 8 分)', .11], ['1. 759 × 3 = ( )', .2, 1], ['2. 寫出算式。', .5]], .08),
+    layoutLines([['試卷', .07], ['二、看圖填填看 (每個答案 2 分,共 6 分)', .11], ['1. 依圖填答。', .2], ['A ( )', .68, 1], ['B ( )', .77, 1]], .55),
+  ] },
+  { number: 2, columns: [layoutLines([['C ( )', .09, 1], ['三、填填看', .2], ['1.', .3]], .08), []] },
+], true)
+const { items: visualItems, placements: visualItemsLayout } = flattenVisualExam(visual.blocks)
+assert.deepEqual(visual.blocks.map(block => [block.section, block.number, block.slots.length]), [['一','1',1], ['一','2',1], ['二','1',3], ['三','1',0]])
+assert.equal(visual.blocks[1].regions.length, 1, 'page header in the other column is not a continuation')
+assert.deepEqual(visual.blocks[2].regions.map(region => region.page), [1, 2])
+assert.equal(visualItems.reduce((sum, item) => sum + item.points, 0), 14)
+assert.equal(visualItemsLayout[0].workings, true)
+assert.equal(visualItemsLayout[1].handwriting, true)
+assert.equal(visualItemsLayout.filter(item => item.originalNumber === '二－1' && item.regions?.length).length, 1)
+
+const require = createRequire(import.meta.url)
+const ts = require('typescript')
+const writes = new Map()
+const gradingRows = {
+  quiz_attempts: [{ id: 'attempt', quiz_id: 'exam', max_score: 10 }],
+  quiz_items: [{ id: 'number', position: 1, type: 'fill_blank', points: 2 },
+    { id: 'correct', position: 2, type: 'fill_blank', points: 2 },
+    { id: 'manual', position: 3, type: 'short_answer', points: 6 }],
+  quiz_item_answers: [{ id: 'a', item_id: 'number', answer_text: '15', image_path: 'optional.png' },
+    { id: 'b', item_id: 'correct', answer_text: '２，２７７' },
+    { id: 'c', item_id: 'manual', image_path: 'whole-question.png' }],
+  quiz_item_keys: [{ item_id: 'number', accepted_answers: ['1.5'] },
+    { item_id: 'correct', accepted_answers: ['2277'] }, { item_id: 'manual', accepted_answers: [] }],
+}
+const client = {
+  get storage() { throw new Error('Optional and teacher-review images must not be sent to AI') },
+  from(table) {
+    const query = {
+      select: () => query, order: () => query, in: () => query,
+      update(values) { query.values = values; return query },
+      eq(_key, id) { if (query.values) writes.set(id, query.values); return query },
+      single: async () => ({ data: gradingRows[table][0] }),
+      then: resolve => resolve({ data: gradingRows[table] }),
+    }
+    return query
+  },
+}
+const grading = {}
+runInNewContext(ts.transpileModule(readFileSync('supabase/functions/_shared/custom-quiz.ts', 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText, {
+  exports: grading, console,
+  require: file => file === './supabase.ts' ? { getAdminClient: () => client } : {
+    callAiJson: () => { throw new Error('Exact numeric answers do not use AI') }, errorDetail: error => error.message,
+  },
+})
+await grading.gradeCustomQuizAttempt('attempt', { items: [{ numeric: true, workings: true }, { numeric: true }, { reviewOnly: true }] })
+assert.equal(writes.get('a').score, 0, '15 is not 1.5')
+assert.equal(writes.get('b').score, 2)
+assert.equal(writes.get('c').score, null)
+assert.equal(writes.get('attempt').max_score, 4)
+assert.equal(writes.get('attempt').total_score, 2)
+
 if (process.env.INTERACT_PGLITE) {
-  const require = createRequire(import.meta.url)
   const { PGlite } = require(process.env.INTERACT_PGLITE)
   const db = new PGlite()
   try {

@@ -7768,4 +7768,62 @@ label.group-dispatch-option { display: inline-flex; align-items: center; gap: .4
   position: absolute;
   max-width: none;
   height: auto;
+  margin: 0;
+}
+.exam-visual-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: .5rem;
+}
+
+.exam-visual-actions label {
+  flex: 1 1 7rem;
+}
+
+.exam-slot-editor {
+  border-top: 1px solid var(--border);
+  padding-top: .75rem;
+}
+
+.original-exam-preview .exam-slot-editor label.multi-select-setting {
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+}
+
+.exam-slot-editor label.multi-select-setting input {
+  width: 1em;
+  height: 1em;
+  min-height: 0;
+  margin: 0;
+}
+
+.exam-region-canvas {
+  position: relative;
+  touch-action: none;
+  cursor: crosshair;
+  user-select: none;
+}
+
+.exam-region-canvas img {
+  display: block;
+  width: 100%;
+  margin: 0;
+  pointer-events: none;
+}
+
+.exam-region-canvas span {
+  position: absolute;
+  border: 2px solid #5757dd;
+  background: #5757dd22;
+  pointer-events: none;
+}
+
+.exam-region-canvas span.is-replacing {
+  border-color: #16866a;
+}
+
+.exam-optional-workings {
+  margin-top: .65rem;
 }

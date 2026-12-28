@@ -28,6 +28,7 @@ export function ParticipantCustomQuiz({ data, question, busy, locale, onRetry, o
   const [matrixAnswers, setMatrixAnswers] = useState<Record<string, string[]>>({})
   const [images, setImages] = useState<Record<string, string>>({})
   const [pendingDrawings, setPendingDrawings] = useState<Record<string, boolean>>({})
+  const [openedWorkings, setOpenedWorkings] = useState<Record<string, boolean>>({})
   const [uploading, setUploading] = useState(false)
   const [imageError, setImageError] = useState('')
   const seconds = useSecondsLeft(question.status === 'active' ? answerDeadline(question) : null)
@@ -44,6 +45,7 @@ export function ParticipantCustomQuiz({ data, question, busy, locale, onRetry, o
     setMatrixAnswers({})
     setImages({})
     setPendingDrawings({})
+    setOpenedWorkings({})
     setImageError('')
   }, [data.quiz.id])
 
@@ -73,8 +75,31 @@ export function ParticipantCustomQuiz({ data, question, busy, locale, onRetry, o
       if (survey && item.survey_details?.matrix_rows.length) return { itemId: item.id, matrixValues: matrixAnswers[item.id] }
       if (['multiple_choice', 'matching', 'ordering'].includes(item.type)) return { itemId: item.id, answerValues: choiceAnswers[item.id]?.filter(Boolean), answerText: textAnswers[item.id] }
       if (exam?.items[item.position - 1]?.handwriting) return { itemId: item.id, imagePath: images[item.id] }
-      return { itemId: item.id, answerText: (textAnswers[item.id] || '').trim() }
+      return { itemId: item.id, answerText: (textAnswers[item.id] || '').trim(), imagePath: images[item.id] }
     }))
+  }
+
+  function handwritingBoard(itemId: string) {
+    if (closed || !onUploadHandwriting) return null
+    const upload = onUploadHandwriting
+    return <>
+      {images[itemId] && <p>{english ? 'Image saved.' : '圖片已儲存。'}</p>}
+      <BoardDrawing busy={busy || uploading} locale={locale} backgroundUrl={null}
+        submitLabel={english ? 'Save this image' : '儲存圖片'}
+        onPendingChange={pending => setPendingDrawings(current =>
+          Boolean(current[itemId]) === pending ? current : { ...current, [itemId]: pending })}
+        onSubmit={async file => {
+          setUploading(true)
+          setImageError('')
+          try {
+            const path = await upload(itemId, file)
+            setImages(current => ({ ...current, [itemId]: path }))
+          } catch (error) {
+            setImageError(error instanceof Error ? error.message : (english ? 'Unable to save handwriting.' : '手寫答案儲存失敗。'))
+            throw error
+          } finally { setUploading(false) }
+        }} />
+    </>
   }
 
   if (data.attempt) {
@@ -98,7 +123,7 @@ export function ParticipantCustomQuiz({ data, question, busy, locale, onRetry, o
             <h2>{data.quiz.title}</h2>
             <p>{graded ? (english ? 'Grading completed' : '評分完成') : failed ? (english ? 'Grading was interrupted' : '評分暫時失敗') : usesAiGrading ? (english ? 'Submitted. AI is grading in the background…' : '已送出，AI 正在背景評分…') : (english ? 'Submitted. Calculating the score…' : '已送出，正在計算分數…')}</p>
           </div>
-          {graded && <strong className="quiz-total-score">{data.attempt.total_score}/{data.attempt.max_score}</strong>}
+          {graded && data.attempt.total_score !== null && <strong className="quiz-total-score">{data.attempt.total_score}/{data.attempt.max_score}</strong>}
         </div>
         {data.attempt.feedback && <p className="quiz-overall-feedback">{english ? data.attempt.feedback.en || data.attempt.feedback.zh_tw : data.attempt.feedback.zh_tw}</p>}
         {graded && data.items.map((item, index) => {
@@ -106,7 +131,8 @@ export function ParticipantCustomQuiz({ data, question, busy, locale, onRetry, o
           const translation = english ? item.translations?.en : undefined
           return (
             <article className="quiz-graded-item" key={item.id}>
-              <div><strong>{exam?.items[index]?.number || index + 1}. {translation?.prompt_text || item.prompt_text}</strong><span>{response?.score ?? 0}/{item.points}</span></div>
+              <div><strong>{exam?.items[index]?.originalNumber || exam?.items[index]?.number || index + 1}. {translation?.prompt_text || item.prompt_text}</strong>
+                {!exam?.items[index]?.reviewOnly && <span>{response?.score ?? 0}/{item.points}</span>}</div>
               <p>{english ? response?.feedback?.en || response?.feedback?.zh_tw : response?.feedback?.zh_tw}</p>
             </article>
           )
@@ -125,10 +151,15 @@ export function ParticipantCustomQuiz({ data, question, busy, locale, onRetry, o
         : (english ? 'Answer every question, then submit once. Multiple-choice questions are scored immediately from the answer key without AI.' : '請完成所有題目後一次送出；選擇題會直接依答案計分，不會呼叫 AI 評分。')}</p>
       {closed ? <p className="muted">{english ? 'Answering is closed.' : '已停止作答。'}</p> : seconds !== null && <p className="answer-countdown">{english ? 'Time left' : '剩餘'} {formatSeconds(seconds, locale)}</p>}
       {imageError && <p role="alert" className="error">{imageError}</p>}
+      {exam?.items.some(item => item.regions?.length) && <details className="original-exam-preview">
+        <summary>{english ? 'View full original pages' : '查看完整原卷頁面'}</summary>
+        {exam.pages.map(page => <img key={page.number} src={page.image} alt={`PDF ${page.number}`} loading="lazy" />)}
+      </details>}
       <form className="custom-quiz-form" onSubmit={submit}>
         {data.items.map((item, index) => {
           const translation = english && !exam ? item.translations?.en : undefined
           const printed = exam?.items[index]
+          const visual = typeof printed?.numeric === 'boolean'
           const page = exam?.pages.find(entry => entry.number === printed?.page)
           const options = translation?.options?.length === item.options.length ? translation.options : item.options
           const details = survey ? item.survey_details : null
@@ -137,14 +168,14 @@ export function ParticipantCustomQuiz({ data, question, busy, locale, onRetry, o
           return (
             <Fragment key={item.id}>
               {exam && <OriginalExamMaterial exam={exam} index={index} imageLabel={english ? 'Original exam page' : '原卷頁面'} />}
-              {page && (index === 0 || exam?.items[index - 1]?.page !== page.number) && <details className="original-exam-preview">
+              {page && !visual && (index === 0 || exam?.items[index - 1]?.page !== page.number) && <details className="original-exam-preview">
                 <summary>{english ? 'View original page' : '查看原卷第'} {page.number}{!english && ' 頁'}</summary>
                 <img src={page.image} alt={`PDF ${page.number}`} loading="lazy" />
               </details>}
               {details?.section && <h3 className="survey-section">{details.section}</h3>}
               <fieldset disabled={closed} className="custom-quiz-item">
               <legend>
-                {(!survey || !/^Q\s*\d+/i.test(item.prompt_text)) && <span>{printed?.number || index + 1}</span>}
+                {(!survey || !/^Q\s*\d+/i.test(item.prompt_text)) && <span>{visual ? printed?.originalNumber : printed?.number || index + 1}</span>}
                 {translation?.prompt_text || item.prompt_text}
                 {survey ? <small>{details?.required === false ? (english ? 'Optional' : '選填') : (english ? 'Required' : '必填')}</small>
                   : <small>{item.points} {english ? 'pts' : '分'}</small>}
@@ -208,22 +239,8 @@ export function ParticipantCustomQuiz({ data, question, busy, locale, onRetry, o
                 </div>
               ) : printed?.handwriting && onUploadHandwriting ? (
                 <>
-                  <p>{images[item.id] ? (english ? 'Handwriting saved. You may replace it before handing in.' : '手寫作答已儲存，交卷前可重新上傳。') : (english ? 'Write on the canvas or use the camera button.' : '在畫板上寫算式或作圖，也可用相機拍攝手寫答案。')}</p>
-                  {!closed && <BoardDrawing busy={busy || uploading} locale={locale} backgroundUrl={null}
-                    submitLabel={english ? 'Save this answer' : '儲存本題作答'}
-                    onPendingChange={pending => setPendingDrawings(current =>
-                      Boolean(current[item.id]) === pending ? current : { ...current, [item.id]: pending })}
-                    onSubmit={async file => {
-                    setUploading(true)
-                    setImageError('')
-                    try {
-                      const path = await onUploadHandwriting(item.id, file)
-                      setImages(current => ({ ...current, [item.id]: path }))
-                    } catch (error) {
-                      setImageError(error instanceof Error ? error.message : (english ? 'Unable to save handwriting.' : '手寫答案儲存失敗。'))
-                      throw error
-                    } finally { setUploading(false) }
-                  }} />}
+                  <p>{english ? 'Write on the canvas or use the camera button.' : '在畫板上寫算式或作圖，也可用相機拍攝手寫答案。'}</p>
+                  {handwritingBoard(item.id)}
                 </>
               ) : item.type === 'ordering' ? (
                 <>
@@ -238,10 +255,16 @@ export function ParticipantCustomQuiz({ data, question, busy, locale, onRetry, o
                 <MatchingBoard disabled={closed || busy} prompts={printed?.pairPrompts || []} choices={item.options}
                   onChange={values => setChoiceAnswers(current => current[item.id]?.join('\n') === values.join('\n') ? current : { ...current, [item.id]: values })} />
               ) : item.type === 'fill_blank' ? (
-                <input value={textAnswers[item.id] || ''} onChange={(event) => setTextAnswers((current) => ({ ...current, [item.id]: event.target.value }))} placeholder={english ? 'Enter your answer' : '請輸入答案'} />
+                <input inputMode={printed?.numeric ? 'decimal' : undefined} value={textAnswers[item.id] || ''} onChange={(event) => setTextAnswers((current) => ({ ...current, [item.id]: event.target.value }))} placeholder={english ? 'Enter your answer' : '請輸入答案'} />
               ) : (
                 <textarea maxLength={4000} value={textAnswers[item.id] || ''} onChange={(event) => setTextAnswers((current) => ({ ...current, [item.id]: event.target.value }))} placeholder={english ? 'Write your answer' : '請輸入簡答內容'} />
               )}
+              {printed?.workings && !closed && onUploadHandwriting && <details className="exam-optional-workings" onToggle={event => {
+                if (event.currentTarget.open) setOpenedWorkings(current => current[item.id] ? current : { ...current, [item.id]: true })
+              }}>
+                <summary>{english ? 'Attach your work (optional)' : '附上算式（選填）'}{images[item.id] && ' ✓'}</summary>
+                {openedWorkings[item.id] && handwritingBoard(item.id)}
+              </details>}
               </fieldset>
             </Fragment>
           )

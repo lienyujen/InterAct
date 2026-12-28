@@ -133,6 +133,15 @@ function normalizedAnswer(value: string) {
   return value.normalize('NFKC').trim().toLocaleLowerCase().replace(/[\s.,，。！？!?、;；:'"「」『』（）()]/g, '')
 }
 
+export function canonicalExamNumber(value: string) {
+  const text = value.normalize('NFKC').trim().replace(/^−/, '-')
+  const parts = /^([+-]?)(\d{1,3}(?:,\d{3})+|\d*)(?:\.(\d+))?$/.exec(text)
+  if (!parts || (!parts[2] && !parts[3])) return null
+  const integer = parts[2].replaceAll(',', '').replace(/^0+/, '') || '0'
+  const decimal = (parts[3] || '').replace(/0+$/, '')
+  return (parts[1] === '-' && (integer !== '0' || decimal) ? '-' : '') + integer + (decimal ? '.' + decimal : '')
+}
+
 function wait(milliseconds: number) {
   return new Promise((resolve) => setTimeout(resolve, milliseconds))
 }
@@ -356,6 +365,16 @@ export async function gradeCustomQuizAttempt(attemptId: string, originalExam?: O
 
     const keyByItem = new Map((keys || []).map((key) => [key.item_id, key]))
     const answerByItem = new Map((answers || []).map((answer) => [answer.item_id, answer]))
+    const reviewIds = new Set(items.filter(item => originalExam?.items[item.position - 1]?.reviewOnly).map(item => item.id))
+    const automaticMax = Math.round(items.filter(item => !reviewIds.has(item.id)).reduce((total, item) => total + Number(item.points), 0) * 100) / 100
+    const numericScores = new Map<string, boolean>()
+    for (const item of items) {
+      if (!originalExam?.items[item.position - 1]?.numeric || item.type !== 'fill_blank') continue
+      const expected = (keyByItem.get(item.id)?.accepted_answers || []).map(canonicalExamNumber)
+      if (!expected.length || expected.some((number: string | null) => number === null)) continue
+      const text = answerByItem.get(item.id)?.answer_text || ''
+      if (text) numericScores.set(item.id, expected.includes(canonicalExamNumber(text)))
+    }
     const gradingInput = items.map((item) => {
       const key = keyByItem.get(item.id)
       const answer = answerByItem.get(item.id)
@@ -375,14 +394,17 @@ export async function gradeCustomQuizAttempt(attemptId: string, originalExam?: O
       }
     })
 
-    const imageByItem = new Map((answers || []).filter(answer => answer.image_path).map(answer => [answer.item_id, answer.image_path as string]))
-    const exactFills = new Set(gradingInput.filter(item => item.type === 'fill_blank' && typeof item.submitted_answer === 'string'
-      && normalizedAnswer(item.submitted_answer)
+    const workingsIds = new Set(items.filter(item => originalExam?.items[item.position - 1]?.workings).map(item => item.id))
+    const imageByItem = new Map((answers || []).filter(answer => answer.image_path && !workingsIds.has(answer.item_id) && !reviewIds.has(answer.item_id))
+      .map(answer => [answer.item_id, answer.image_path as string]))
+    const numericIds = new Set(items.filter(item => originalExam?.items[item.position - 1]?.numeric).map(item => item.id))
+    const exactFills = new Set(gradingInput.filter(item => item.type === 'fill_blank' && !numericIds.has(item.item_id)
+      && typeof item.submitted_answer === 'string' && normalizedAnswer(item.submitted_answer)
       && item.accepted_answers.some((value: string) => normalizedAnswer(value) === normalizedAnswer(item.submitted_answer as string)))
       .map(item => item.item_id))
     const aiGradingInput = gradingInput.filter(item => {
-      if (imageByItem.has(item.item_id) || !item.submitted_answer.length) return false
-      if (originalExam && exactFills.has(item.item_id)) return false
+      if (reviewIds.has(item.item_id) || imageByItem.has(item.item_id) || !item.submitted_answer.length) return false
+      if (originalExam && (numericScores.has(item.item_id) || exactFills.has(item.item_id))) return false
       if (item.type === 'ordering' && item.alternate_order) {
         return JSON.stringify(item.submitted_answer) !== JSON.stringify(item.accepted_answers)
       }
@@ -429,6 +451,15 @@ export async function gradeCustomQuizAttempt(attemptId: string, originalExam?: O
       const answer = answerByItem.get(item.id)
       const key = keyByItem.get(item.id)
       if (!answer || !key) throw new Error('Quiz answer data is incomplete.')
+      if (reviewIds.has(item.id)) {
+        const { error } = await supabase.from('quiz_item_answers').update({
+          score: null, feedback: answer.image_path
+            ? { zh_tw: '等待教師檢視。', en: 'Waiting for teacher review.' }
+            : { zh_tw: '本題未作答。', en: 'No answer submitted.' },
+        }).eq('id', answer.id)
+        if (error) throw error
+        continue
+      }
       const evaluation = evaluationByItem.get(item.id)
       let score = 0
       let feedbackZhTw = ''
@@ -436,6 +467,11 @@ export async function gradeCustomQuizAttempt(attemptId: string, originalExam?: O
       if (originalExam && !answer.answer_text && !answer.answer_values?.length && !imageByItem.has(item.id)) {
         feedbackZhTw = '本題未作答。'
         feedbackEn = 'No answer submitted.'
+      } else if (numericScores.has(item.id)) {
+        const correct = numericScores.get(item.id)
+        score = correct ? item.points : 0
+        feedbackZhTw = correct ? '回答正確。' : '再接再厲。'
+        feedbackEn = correct ? 'Correct.' : 'Keep practicing.'
       } else if (originalExam && exactFills.has(item.id)) {
         score = item.points
         feedbackZhTw = '回答正確。'
@@ -458,7 +494,7 @@ export async function gradeCustomQuizAttempt(attemptId: string, originalExam?: O
         feedbackZhTw = '本題未作答。'
         feedbackEn = 'No answer submitted.'
       }
-      if (item.type === 'fill_blank') {
+      if (item.type === 'fill_blank' && !numericIds.has(item.id)) {
         const submitted = normalizedAnswer(answer.answer_text || '')
         if ((key.accepted_answers || []).some((value: string) => normalizedAnswer(value) === submitted)) score = item.points
       }
@@ -475,15 +511,20 @@ export async function gradeCustomQuizAttempt(attemptId: string, originalExam?: O
     }
 
     totalScore = Math.round(totalScore * 100) / 100
-    const overallFeedbackZhTw = aiGradingInput.length
+    const overallFeedbackZhTw = reviewIds.size
+      ? automaticMax ? `已評題目得分 ${totalScore}/${automaticMax}。其餘手寫題由教師檢視。` : '手寫作答已收件，由教師檢視。'
+      : aiGradingInput.length
       ? String(output.overall_feedback_zh_tw || '')
       : `本次測驗得分 ${totalScore}/${attempt.max_score}。`
-    const overallFeedbackEn = aiGradingInput.length
+    const overallFeedbackEn = reviewIds.size
+      ? automaticMax ? `Auto-graded score: ${totalScore}/${automaticMax}. The remaining items are for teacher review.` : 'Your work has been submitted for teacher review.'
+      : aiGradingInput.length
       ? String(output.overall_feedback_en || '')
       : `Quiz score: ${totalScore}/${attempt.max_score}.`
     const { error: updateError } = await supabase.from('quiz_attempts').update({
       status: 'graded',
-      total_score: totalScore,
+      total_score: reviewIds.size && !automaticMax ? null : totalScore,
+      ...(reviewIds.size && automaticMax ? { max_score: automaticMax } : {}),
       feedback: {
         zh_tw: overallFeedbackZhTw,
         en: overallFeedbackEn,

@@ -6,6 +6,7 @@ import colorProfileUrl from 'pdfjs-dist/wasm/qcms_bg.wasm?url'
 import type { ExamFigure, OriginalExam } from '../../supabase/functions/_shared/original-exam'
 import { parseOriginalExamPages, type OriginalExamPreview, type ParsedPage, type Line } from './originalExamParser'
 import { originalExamText } from './originalExamText'
+import { flattenVisualExam, mathNumberedPages, visualDraft, visualOriginalBlocks } from './visualOriginalExam'
 export type { OriginalExamPreview } from './originalExamParser'
 
 const pdfDecoders: Record<string, string> = { 'openjpeg.wasm': openJpegUrl, 'jbig2.wasm': jbig2Url, 'qcms_bg.wasm': colorProfileUrl }
@@ -65,24 +66,52 @@ async function pageFigures(page: PDFPageProxy, visibleHeight: number): Promise<E
 
 async function readPages(pdf: PDFDocumentProxy, locale: string) {
     if (pdf.numPages > 30) throw new Error(originalExamText(locale).pageLimit)
-    const pages: ParsedPage[] = []
+    const pages: (ParsedPage & { positioned: { text: string; x: number; y: number; width: number }[] })[] = []
     for (let number = 1; number <= pdf.numPages; number += 1) {
       const page = await pdf.getPage(number)
       const viewport = page.getViewport({ scale: 1 })
       const content = await page.getTextContent()
       const lines: Line[] = []
+      const positioned: typeof pages[number]['positioned'] = []
       for (const part of content.items) {
         if (!('str' in part) || !part.str.trim()) continue
         const [x, y] = viewport.convertToViewportPoint(part.transform[4], part.transform[5])
         const value = part.str.normalize('NFKC').trim()
+        positioned.push({ text: value, x: x / viewport.width, y: y / viewport.height, width: part.width / viewport.width })
         const existing = lines.find(line => Math.abs(line.y * viewport.height - y) < 2)
         if (existing) existing.text += ' ' + value
         else lines.push({ text: value, x: x / viewport.width, y: y / viewport.height })
       }
       lines.sort((left, right) => left.y - right.y)
-      pages.push({ number, width: viewport.width, height: viewport.height, lines })
+      pages.push({ number, width: viewport.width, height: viewport.height, lines, positioned })
     }
     return pages
+}
+
+function visualColumns(pages: Awaited<ReturnType<typeof readPages>>, sideBySide: boolean) {
+  return pages.map(page => {
+    const columns = sideBySide ? [0, 1] : [0]
+    return { number: page.number, columns: columns.map(col => {
+      const rows: { y: number; values: typeof page.positioned }[] = []
+      for (const part of page.positioned) {
+        if (sideBySide && Number(part.x >= .5) !== col) continue
+        const row = rows.find(line => Math.abs(line.y - part.y) * page.height < 2)
+        if (row) row.values.push(part)
+        else rows.push({ y: part.y, values: [part] })
+      }
+      return rows.sort((a, b) => a.y - b.y).map(row => {
+        const values = row.values.sort((a, b) => a.x - b.x)
+        const characters = values.flatMap(part => [...part.text].map((text, at) => ({
+          text, x: part.x + part.width * at / part.text.length,
+        }))).filter(c => c.text.trim())
+        let blanks = 0
+        for (const [index, c] of characters.entries()) {
+          if (c.text === '(' && characters[index + 1]?.text === ')' && characters[index + 1].x - c.x <= .12) blanks += 1
+        }
+        return { text: values.map(part => part.text).join(' '), x: values[0].x, y: row.y, blanks }
+      })
+    }) }
+  })
 }
 
 export async function readOriginalExamPdf(bytes: ArrayBuffer, sourceFileId: string, answers?: ArrayBuffer, locale = 'zh-TW'): Promise<OriginalExamPreview> {
@@ -93,7 +122,16 @@ export async function readOriginalExamPdf(bytes: ArrayBuffer, sourceFileId: stri
   try {
     const [pdf, keyPages] = await Promise.all([task.promise, keyTask ? keyTask.promise.then(source => readPages(source, locale)) : []])
     const pages = await readPages(pdf, locale)
-    const { draft, groups, groupStarts, placements, visible, excludedPages, answerSeconds } = parseOriginalExamPages(pages, sourceFileId, keyPages, locale)
+    const split = visualColumns(pages, true)
+    const useVisual = mathNumberedPages(split)
+    const sideBySide = split.some(page => page.columns.every(column =>
+      column.some(line => /^[一二三四五六七八九十]+[、.]\s*/.test(line.text))))
+    const visual = useVisual ? visualOriginalBlocks(sideBySide ? split : visualColumns(pages, false), sideBySide) : null
+    const visualBlocks = visual?.blocks.length ? visual.blocks : undefined
+    const { draft, groups, groupStarts, placements, visible, excludedPages, answerSeconds } = visual && visualBlocks
+      ? { draft: visualDraft(originalExamText(locale).title, sourceFileId, visualBlocks), groups: [], groupStarts: [],
+        placements: flattenVisualExam(visualBlocks).placements, visible: visual.visible, excludedPages: visual.excludedPages, answerSeconds: null }
+      : parseOriginalExamPages(pages, sourceFileId, keyPages, locale)
     const images: OriginalExam['pages'] = []
     for (const [number, visibleHeight] of visible) {
       const page = await pdf.getPage(number)
@@ -107,7 +145,7 @@ export async function readOriginalExamPdf(bytes: ArrayBuffer, sourceFileId: stri
         context.fillStyle = '#fff'
         context.fillRect(0, Math.floor(canvas.height * visibleHeight), canvas.width, canvas.height)
       }
-      const figures = (await pageFigures(page, visibleHeight)).map(figure => {
+      const figures = visualBlocks ? [] : (await pageFigures(page, visibleHeight)).map(figure => {
         const center = figure.y + figure.height / 2
         const question = placements.findLastIndex(item => item.page === number && item.y <= center)
         const group = groupStarts.findLastIndex(start => start.page === number && start.y <= center)
@@ -120,7 +158,8 @@ export async function readOriginalExamPdf(bytes: ArrayBuffer, sourceFileId: stri
         ...(figures.length ? { figures } : {}) })
       canvas.width = canvas.height = 0
     }
-    return { draft, layout: { groups, pages: images, items: placements }, excludedPages, answerSeconds }
+    const visualAnswerKey = visualBlocks && keyPages.flatMap(page => page.lines.map(line => line.text)).join('\n').slice(0, 12000)
+    return { draft, layout: { groups, pages: images, items: placements }, excludedPages, answerSeconds, visualBlocks, visualAnswerKey }
   } finally {
     await Promise.all([task.destroy(), keyTask?.destroy()])
   }

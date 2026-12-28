@@ -15,6 +15,8 @@ import { previewOriginalExam, publishOriginalExam } from '../lib/originalExamDis
 import { getPresenterToken } from '../lib/presenterAuth'
 import { originalExamNeedsAnswer } from '../../supabase/functions/_shared/original-exam-draft'
 import type { OriginalExamPreview } from '../lib/originalExamParser'
+import { flattenVisualExam } from '../lib/visualOriginalExam'
+import { VisualOriginalExamEditor } from './VisualOriginalExamEditor'
 
 type Tab = 'share' | 'collect'
 
@@ -104,6 +106,7 @@ export function FileTransferModal({
   const [examBusy, setExamBusy] = useState(false)
   const [examError, setExamError] = useState('')
   const [examWarning, setExamWarning] = useState(false)
+  const [visualReviewed, setVisualReviewed] = useState(false)
   const [collectOnly, setCollectOnly] = useState(false)
 
   const [collectionTargets, setCollectionTargets] = useState<string[]>()
@@ -124,6 +127,7 @@ export function FileTransferModal({
       if (!exam) {
         const preview = await previewOriginalExam(sessionId, token, fileId, examAnswerFile)
         setExam(preview)
+        setVisualReviewed(false)
         setExamWarning(preview.incompleteSuggestions)
         setCollectOnly(preview.draft.items.some(originalExamNeedsAnswer))
         if (quizSeconds === null) setQuizSeconds(preview.answerSeconds)
@@ -456,11 +460,22 @@ export function FileTransferModal({
                 }} />
               </label>
               {examWarning && <p className="muted">部分題型或答案未能取得 AI 建議，請在下方核對。</p>}
+              {exam.visualBackendPending && <p className="muted">目前可預覽和補框。派送雙欄數學卷需要新版課堂後端與學生端。</p>}
               {!!exam.excludedPages.length && <p>已遮蔽或排除答案頁 {exam.excludedPages.join('、')}</p>}
               <details><summary>查看學生可見的原卷頁面</summary>
                 {exam.layout.pages.map(page => <img key={page.number} src={page.image} alt={`原卷第 ${page.number} 頁`} loading="lazy" />)}
               </details>
-              {exam.draft.items.map((item, index) => {
+              {exam.visualBlocks && <VisualOriginalExamEditor blocks={exam.visualBlocks} pages={exam.layout.pages} onChange={visualBlocks => {
+                const { items, placements } = flattenVisualExam(visualBlocks)
+                setVisualReviewed(false)
+                setExam(current => current && ({ ...current, visualBlocks,
+                  draft: { ...current.draft, items }, layout: { ...current.layout, items: placements } }))
+              }} />}
+              {exam.visualBlocks && <label className="multi-select-setting">
+                <input type="checkbox" checked={visualReviewed} onChange={event => setVisualReviewed(event.target.checked)} />
+                已核對原卷範圍、各格作答方式與配分
+              </label>}
+              {!exam.visualBlocks && exam.draft.items.map((item, index) => {
                 const position = exam.layout.items[index]
                 const updateItem = (change: Partial<typeof item>) => setExam(current => current && ({
                   ...current, draft: { ...current.draft, items: current.draft.items.map((entry, at) => at === index ? { ...entry, ...change } : entry) },
@@ -494,7 +509,8 @@ export function FileTransferModal({
               <button className="ghost-button" disabled={examBusy} type="button" onClick={() => setQuizFile(null)}>
                 <X size={17} />取消
               </button>
-              <button disabled={busy || examBusy || (quizMode === 'generate' && !quizDirection.trim()) || quizTargets?.length === 0} type="submit">
+              <button disabled={busy || examBusy || (quizMode === 'generate' && !quizDirection.trim()) || quizTargets?.length === 0
+                || Boolean(exam?.visualBlocks && (!visualReviewed || !exam.draft.items.length))} type="submit">
                 <Sparkles size={17} />{originalPdf ? examBusy ? '處理原卷中…' : exam ? '確認並派送原卷' : '預覽原卷' : 'AI 出題並派送'}
               </button>
             </div>

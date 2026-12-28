@@ -1,7 +1,7 @@
 import { hotspotAreas, hotspotHits, type HotspotArea } from '../_shared/hotspot-scoring.ts'
 import { callAiJson, corsHeaders, jsonResponse, errorDetail, geminiThinkingConfig, requestGemini } from '../_shared/ai.ts'
 import { generateCustomQuiz } from '../_shared/custom-quiz.ts'
-import { validateOriginalExam } from '../_shared/original-exam.ts'
+import { validExamRegion, validateOriginalExam } from '../_shared/original-exam.ts'
 import { originalExamNeedsAnswer, validOriginalExamItems } from '../_shared/original-exam-draft.ts'
 import { suggestExamAnswers } from '../_shared/original-exam-answers.ts'
 import { inferChoiceQuestion, generateImageRegions, generateMatchingPairs, generateOrderingItems, generateRatingPrompt } from '../_shared/question-items.ts'
@@ -802,7 +802,7 @@ Deno.serve(async (req) => {
       if (file.downloadable || file.storage_bucket !== 'interact-teacher-files') {
         return jsonResponse({ message: '請重新上傳教師專用的 PDF，並保持「可下載」關閉，以免學生取得答案頁。' }, 400)
       }
-      if (action === 'get_original_exam_pdf') return jsonResponse({ url: await teacherFileUrl(supabase, file) })
+      if (action === 'get_original_exam_pdf') return jsonResponse({ url: await teacherFileUrl(supabase, file), visualSupported: true })
       if (action === 'suggest_original_exam_answers') {
         const tasks = input.items
         if (!validOriginalExamItems(tasks) || tasks.length > 20 || !Array.isArray(input.placements)
@@ -812,11 +812,20 @@ Deno.serve(async (req) => {
             || typeof placement.passage !== 'string' || placement.passage.length > 20000)) {
           return jsonResponse({ message: '原卷題目無法核對。' }, 400)
         }
+        const visualInput = (value: unknown) => {
+          if (!value || typeof value !== 'object') return undefined
+          const visual = value as NonNullable<import('../_shared/original-exam-answers.ts').ExamAnswerTask['visual']>
+          if (typeof visual.section !== 'string' || visual.section.length > 24 || !Number.isInteger(visual.slot)
+            || !Number.isInteger(visual.slots) || visual.slot < 1 || visual.slot > visual.slots || visual.slots > 25
+            || !Array.isArray(visual.regions) || !visual.regions.length || visual.regions.length > 12
+            || visual.regions.some(region => !validExamRegion(region) || !Number.isInteger(region.page) || region.page < 1 || region.page > 30)) return undefined
+          return visual
+        }
         const url = await teacherFileUrl(supabase, file)
         const answers = await suggestExamAnswers(url, tasks.map((item, index) => ({
           ...item, number: input.placements[index].number, originalNumber: input.placements[index].originalNumber,
-          passage: input.placements[index].passage,
-        })), req.signal)
+          passage: input.placements[index].passage, visual: visualInput(input.placements[index].visual),
+        })), req.signal, typeof input.answerKeyText === 'string' ? input.answerKeyText.slice(0, 12000) : undefined)
         return jsonResponse({ answers })
       }
       const draftId = input.draftId
@@ -836,10 +845,10 @@ Deno.serve(async (req) => {
       const answerTime = timingSeconds(input.answerSeconds, 10_800)
       const exam = validOriginalExamItems(items) ? validateOriginalExam(input.originalExam, items.length) : null
       if (!exam || !title || answerTime === undefined || !validOriginalExamItems(items)
-        || items.some((item, index) => exam.items[index].handwriting && !['short_answer', 'fill_blank'].includes(item.type))) {
+        || items.some((item, index) => (exam.items[index].handwriting || exam.items[index].workings) && !['short_answer', 'fill_blank'].includes(item.type))) {
         return jsonResponse({ message: '請核對原卷題目、版面、配分及作答時間。' }, 400)
       }
-      if (items.some(originalExamNeedsAnswer) && input.collectOnly !== true) {
+      if (items.some((item, index) => !exam.items[index].reviewOnly && originalExamNeedsAnswer(item)) && input.collectOnly !== true) {
         return jsonResponse({ message: '仍有題目的答案未確認。請補上答案，或選擇只收卷。' }, 400)
       }
       for (const page of exam.pages) {

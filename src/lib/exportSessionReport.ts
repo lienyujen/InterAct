@@ -646,7 +646,9 @@ export async function exportSessionReport(data: SessionReportData, analysis: Ses
       questionNumber: questionNumber.get(attempt.question_id) || '',
       quizTitle: quiz?.title || '',
       participantName: attempt.participant_name,
-      status: quiz?.original_exam?.collectOnly ? '已收件' : attempt.status === 'graded' ? '已評分' : attempt.status === 'grading' ? '評分中' : '評分失敗',
+      status: quiz?.original_exam?.collectOnly ? '已收件'
+        : attempt.status === 'graded' && quiz?.original_exam?.items.some(item => item.reviewOnly) ? attempt.total_score === null ? '已收件，待檢視' : '部分已評'
+        : attempt.status === 'graded' ? '已評分' : attempt.status === 'grading' ? '評分中' : '評分失敗',
       totalScore: attempt.total_score ?? '',
       maxScore: attempt.max_score,
       feedback: attempt.feedback?.zh_tw || attempt.feedback?.en || '',

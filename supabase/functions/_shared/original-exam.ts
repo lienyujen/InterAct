@@ -1,4 +1,5 @@
 export type ExamFigure = { x: number; y: number; width: number; height: number; group?: number; beforeItem?: number }
+export type ExamRegion = Omit<ExamFigure, 'group' | 'beforeItem'> & { page: number }
 
 export function originalExamPoints(index: number, count: number) {
   const cents = Math.floor(10_000 / count)
@@ -9,7 +10,13 @@ export type OriginalExam = {
   collectOnly?: boolean
   groups: { title: string; text: string; beforeItem?: number }[]
   pages: { number: number; image: string; height: number; width: number; figures?: ExamFigure[] }[]
-  items: { number: string; originalNumber: string; group: number | null; page: number; x: number; y: number; labels: string[]; translation?: boolean; alternateOrder?: boolean; handwriting?: boolean; pairPrompts?: string[] }[]
+  items: { number: string; originalNumber: string; group: number | null; page: number; x: number; y: number; labels: string[]; translation?: boolean; alternateOrder?: boolean; handwriting?: boolean; pairPrompts?: string[]; numeric?: boolean; workings?: boolean; reviewOnly?: boolean; regions?: ExamRegion[] }[]
+}
+
+export function validExamRegion(region: ExamRegion) {
+  return !!region && [region.x, region.y, region.width, region.height].every(Number.isFinite)
+    && region.x >= 0 && region.y >= 0 && region.width > 0 && region.height > 0
+    && region.x + region.width <= 1.000001 && region.y + region.height <= 1.000001
 }
 
 export function validateOriginalExam(value: unknown, itemCount: number): OriginalExam | null {
@@ -37,6 +44,11 @@ export function validateOriginalExam(value: unknown, itemCount: number): Origina
     || (item.translation !== undefined && typeof item.translation !== 'boolean')
     || (item.alternateOrder !== undefined && typeof item.alternateOrder !== 'boolean')
     || (item.handwriting !== undefined && typeof item.handwriting !== 'boolean')
+    || (item.numeric !== undefined && typeof item.numeric !== 'boolean')
+    || (item.workings !== undefined && (typeof item.workings !== 'boolean' || item.handwriting))
+    || (item.reviewOnly !== undefined && (typeof item.reviewOnly !== 'boolean' || !item.handwriting))
+    || (item.regions !== undefined && (!Array.isArray(item.regions) || item.regions.length > 12 ||
+      item.regions.some(region => !validExamRegion(region) || !exam.pages.some(page => page.number === region.page))))
     || (item.pairPrompts !== undefined && (!Array.isArray(item.pairPrompts) || item.pairPrompts.length > 30
       || item.pairPrompts.some(text => typeof text !== 'string' || !text.trim() || text.length > 2000)))
     || (item.group !== null && (!Number.isInteger(item.group) || item.group < 0 || item.group >= exam.groups.length))
