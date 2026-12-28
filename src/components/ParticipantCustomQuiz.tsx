@@ -115,13 +115,16 @@ export function ParticipantCustomQuiz({ data, question, busy, locale, onRetry, o
     }
     const graded = data.attempt.status === 'graded'
     const failed = data.attempt.status === 'failed'
+    const preparingKey = failed && data.attempt.error_message?.includes('AI 參考答案尚未完成')
     return (
       <section className="panel participant-question participant-custom-quiz">
         <div className="quiz-status-heading">
           {graded ? <CheckCircle2 size={24} /> : failed ? <RefreshCw size={24} /> : <Clock3 size={24} />}
           <div>
             <h2>{data.quiz.title}</h2>
-            <p>{graded ? (english ? 'Grading completed' : '評分完成') : failed ? (english ? 'Grading was interrupted' : '評分暫時失敗') : usesAiGrading ? (english ? 'Submitted. AI is grading in the background…' : '已送出，AI 正在背景評分…') : (english ? 'Submitted. Calculating the score…' : '已送出，正在計算分數…')}</p>
+            <p>{graded ? (english ? 'Grading completed' : '評分完成') : preparingKey
+              ? (english ? 'Submitted. Some answer keys are still being prepared.' : '已交卷，部分題目的 AI 參考答案仍在準備。')
+              : failed ? (english ? 'Grading was interrupted' : '評分暫時失敗') : usesAiGrading ? (english ? 'Submitted. AI is grading in the background…' : '已送出，AI 正在背景評分…') : (english ? 'Submitted. Calculating the score…' : '已送出，正在計算分數…')}</p>
           </div>
           {graded && data.attempt.total_score !== null && <strong className="quiz-total-score">{data.attempt.total_score}/{data.attempt.max_score}</strong>}
         </div>

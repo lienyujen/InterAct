@@ -2,6 +2,8 @@ import { callAiJson, geminiModels, geminiThinkingConfig, errorDetail, requestGem
 import { surveyOtherOption } from './survey-options.ts'
 import { getAdminClient } from './supabase.ts'
 import type { OriginalExam } from './original-exam.ts'
+import { originalExamNeedsAnswer } from './original-exam-draft.ts'
+import { fillPublishedExamKeys } from './original-exam-key-inference.ts'
 
 type RequestedType = 'random' | 'multiple_choice' | 'fill_blank' | 'short_answer'
 type ItemType = Exclude<RequestedType, 'random'>
@@ -363,9 +365,21 @@ export async function gradeCustomQuizAttempt(attemptId: string, originalExam?: O
     const { data: keys, error: keyError } = await supabase.from('quiz_item_keys').select('*').in('item_id', itemIds)
     if (keyError || keys?.length !== items.length) throw keyError || new Error('Quiz keys are incomplete.')
 
-    const keyByItem = new Map((keys || []).map((key) => [key.item_id, key]))
     const answerByItem = new Map((answers || []).map((answer) => [answer.item_id, answer]))
     const reviewIds = new Set(items.filter(item => originalExam?.items[item.position - 1]?.reviewOnly).map(item => item.id))
+    const answeredIds = new Set(items.filter(item => {
+      const answer = answerByItem.get(item.id)
+      return !reviewIds.has(item.id) && (answer?.answer_text || answer?.answer_values?.length
+        || (answer?.image_path && originalExam?.items[item.position - 1]?.handwriting))
+    }).map(item => item.id))
+    const freshKeys = originalExam
+      ? await fillPublishedExamKeys(supabase, attempt, originalExam, items, keys || [], answeredIds)
+      : keys || []
+    const keyByItem = new Map(freshKeys.map(key => [key.item_id, key]))
+    if (originalExam && items.some(item => {
+      const key = keyByItem.get(item.id)
+      return answeredIds.has(item.id) && (!key || originalExamNeedsAnswer({ type: item.type, ...key }))
+    })) throw new Error('部分題目的 AI 參考答案尚未完成，請重新評分。')
     const automaticMax = Math.round(items.filter(item => !reviewIds.has(item.id)).reduce((total, item) => total + Number(item.points), 0) * 100) / 100
     const numericScores = new Map<string, boolean>()
     for (const item of items) {

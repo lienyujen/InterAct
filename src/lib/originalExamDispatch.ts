@@ -61,7 +61,9 @@ export async function previewOriginalExam(sessionId: string, presenterToken: str
           incompleteSuggestions = true
           continue
         }
-        if (originalExamNeedsAnswer(item) && suggestion.accepted_answers.length) {
+        if (originalExamNeedsAnswer(item) && !originalExamNeedsAnswer({
+          type: item.type, accepted_answers: suggestion.accepted_answers, rubric: suggestion.rubric,
+        })) {
           item.accepted_answers = suggestion.accepted_answers
           item.rubric = suggestion.rubric
           item.checkKey = true

@@ -9,6 +9,7 @@ export const backendRevisions = [
   { revision: 6, functions: ['presenter-action'], schema: false, features: ['完整載入問卷填答與自訂測驗成績'] },
   { revision: 7, functions: ['presenter-action', 'participant-action'], schema: true, features: ['原卷預覽、題組及電寫作答'] },
   { revision: 8, functions: ['presenter-action', 'participant-action'], schema: false, features: ['雙欄數學原卷、逐格計分和選填算式'] },
+  { revision: 9, functions: ['presenter-action', 'participant-action'], schema: false, features: ['沒有解答的原卷自動備答及評分'] },
 ]
 
 export const backendStatusSlug = 'backend-update-status'

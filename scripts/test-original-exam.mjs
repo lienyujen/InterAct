@@ -5,6 +5,7 @@ import { runInNewContext } from 'node:vm'
 import { parseOriginalExamPages } from '../src/lib/originalExamParser.ts'
 import { flattenVisualExam, visualOriginalBlocks } from '../src/lib/visualOriginalExam.ts'
 import { normalizeExamSuggestions } from '../supabase/functions/_shared/original-exam-answers.ts'
+import { buildPublishedKeyRequests } from '../supabase/functions/_shared/original-exam-key-inference.ts'
 import { originalExamNeedsAnswer, validOriginalExamItems } from '../supabase/functions/_shared/original-exam-draft.ts'
 
 const file = '11111111-1111-4111-8111-111111111111'
@@ -46,6 +47,14 @@ assert.equal(visualItems.reduce((sum, item) => sum + item.points, 0), 14)
 assert.equal(visualItemsLayout[0].workings, true)
 assert.equal(visualItemsLayout[1].handwriting, true)
 assert.equal(visualItemsLayout.filter(item => item.originalNumber === '二－1' && item.regions?.length).length, 1)
+const tasks = buildPublishedKeyRequests({ groups: [], pages: [], items: visualItemsLayout },
+  visualItems.map((item, index) => ({ ...item, id: 'slot-' + index, position: index + 1 })),
+  visualItems.map((item, index) => ({ item_id: 'slot-' + index, accepted_answers: index === 0 ? ['2277'] : [], rubric: item.rubric })),
+  new Set(['slot-0', 'slot-4']))
+assert.equal(tasks.length, 1, 'only an unanswered key for a submitted field needs inference')
+assert.deepEqual(tasks[0].pages, [1, 2])
+assert.equal(tasks[0].task.visual.slot, 3)
+assert.equal(tasks[0].task.visual.slots, 3)
 
 const require = createRequire(import.meta.url)
 const ts = require('typescript')
@@ -69,6 +78,7 @@ const client = {
       update(values) { query.values = values; return query },
       eq(_key, id) { if (query.values) writes.set(id, query.values); return query },
       single: async () => ({ data: gradingRows[table][0] }),
+      maybeSingle: async () => ({ data: gradingRows[table][0] }),
       then: resolve => resolve({ data: gradingRows[table] }),
     }
     return query
@@ -79,9 +89,12 @@ runInNewContext(ts.transpileModule(readFileSync('supabase/functions/_shared/cust
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText, {
   exports: grading, console,
-  require: file => file === './supabase.ts' ? { getAdminClient: () => client } : {
-    callAiJson: () => { throw new Error('Exact numeric answers do not use AI') }, errorDetail: error => error.message,
-  },
+  require: file => ({
+    './supabase.ts': { getAdminClient: () => client },
+    './original-exam-draft.ts': { originalExamNeedsAnswer },
+    './original-exam-key-inference.ts': { fillPublishedExamKeys: async (_supabase, _attempt, _layout, _items, keys) => keys },
+    './ai.ts': { callAiJson: () => { throw new Error('Exact numeric answers do not use AI') }, errorDetail: error => error.message },
+  })[file] || {},
 })
 await grading.gradeCustomQuizAttempt('attempt', { items: [{ numeric: true, workings: true }, { numeric: true }, { reviewOnly: true }] })
 assert.equal(writes.get('a').score, 0, '15 is not 1.5')
@@ -89,6 +102,12 @@ assert.equal(writes.get('b').score, 2)
 assert.equal(writes.get('c').score, null)
 assert.equal(writes.get('attempt').max_score, 4)
 assert.equal(writes.get('attempt').total_score, 2)
+gradingRows.quiz_item_keys[0].accepted_answers = []
+writes.clear()
+await grading.gradeCustomQuizAttempt('attempt', { items: [{ numeric: true, workings: true }, { numeric: true }, { reviewOnly: true }] })
+assert.equal(writes.get('attempt').status, 'failed', 'an unresolved answer must be retryable')
+assert.match(writes.get('attempt').error_message, /AI 參考答案尚未完成/)
+assert.equal(writes.has('a'), false, 'an unresolved answer is not recorded as zero')
 
 if (process.env.INTERACT_PGLITE) {
   const { PGlite } = require(process.env.INTERACT_PGLITE)

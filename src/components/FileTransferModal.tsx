@@ -13,7 +13,6 @@ import type { CustomQuizSettings, QuizSourceMode } from '../lib/customQuiz'
 import type { FileResponse, Question, QuizRequestedType, SharedFile } from '../types'
 import { previewOriginalExam, publishOriginalExam } from '../lib/originalExamDispatch'
 import { getPresenterToken } from '../lib/presenterAuth'
-import { originalExamNeedsAnswer } from '../../supabase/functions/_shared/original-exam-draft'
 import type { OriginalExamPreview } from '../lib/originalExamParser'
 import { flattenVisualExam } from '../lib/visualOriginalExam'
 import { VisualOriginalExamEditor } from './VisualOriginalExamEditor'
@@ -129,7 +128,7 @@ export function FileTransferModal({
         setExam(preview)
         setVisualReviewed(false)
         setExamWarning(preview.incompleteSuggestions)
-        setCollectOnly(preview.draft.items.some(originalExamNeedsAnswer))
+        setCollectOnly(false)
         if (quizSeconds === null) setQuizSeconds(preview.answerSeconds)
         return
       }
@@ -459,7 +458,7 @@ export function FileTransferModal({
                   setExam(current => current && { ...current, draft: { ...current.draft, title } })
                 }} />
               </label>
-              {examWarning && <p className="muted">部分題型或答案未能取得 AI 建議，請在下方核對。</p>}
+              {examWarning && <p className="muted">請核對題型和作答格。未填的參考答案會由 AI 在派卷後補齊。</p>}
               {exam.visualBackendPending && <p className="muted">目前可預覽和補框。派送雙欄數學卷需要新版課堂後端與學生端。</p>}
               {!!exam.excludedPages.length && <p>已遮蔽或排除答案頁 {exam.excludedPages.join('、')}</p>}
               <details><summary>查看學生可見的原卷頁面</summary>

@@ -4,6 +4,7 @@ import { generateCustomQuiz } from '../_shared/custom-quiz.ts'
 import { validExamRegion, validateOriginalExam } from '../_shared/original-exam.ts'
 import { originalExamNeedsAnswer, validOriginalExamItems } from '../_shared/original-exam-draft.ts'
 import { suggestExamAnswers } from '../_shared/original-exam-answers.ts'
+import { warmPublishedExamKeys } from '../_shared/original-exam-key-inference.ts'
 import { inferChoiceQuestion, generateImageRegions, generateMatchingPairs, generateOrderingItems, generateRatingPrompt } from '../_shared/question-items.ts'
 import { claimWrittenGradeRetry, gradeWrittenAnswer, writtenGradeColumns, writtenGradeStatus } from '../_shared/written-assessment.ts'
 import { RATING_OPTIONS } from '../_shared/rating.ts'
@@ -802,7 +803,7 @@ Deno.serve(async (req) => {
       if (file.downloadable || file.storage_bucket !== 'interact-teacher-files') {
         return jsonResponse({ message: '請重新上傳教師專用的 PDF，並保持「可下載」關閉，以免學生取得答案頁。' }, 400)
       }
-      if (action === 'get_original_exam_pdf') return jsonResponse({ url: await teacherFileUrl(supabase, file), visualSupported: true })
+      if (action === 'get_original_exam_pdf') return jsonResponse({ url: await teacherFileUrl(supabase, file), visualSupported: true, autoExamKeys: true })
       if (action === 'suggest_original_exam_answers') {
         const tasks = input.items
         if (!validOriginalExamItems(tasks) || tasks.length > 20 || !Array.isArray(input.placements)
@@ -848,9 +849,6 @@ Deno.serve(async (req) => {
         || items.some((item, index) => (exam.items[index].handwriting || exam.items[index].workings) && !['short_answer', 'fill_blank'].includes(item.type))) {
         return jsonResponse({ message: '請核對原卷題目、版面、配分及作答時間。' }, 400)
       }
-      if (items.some((item, index) => !exam.items[index].reviewOnly && originalExamNeedsAnswer(item)) && input.collectOnly !== true) {
-        return jsonResponse({ message: '仍有題目的答案未確認。請補上答案，或選擇只收卷。' }, 400)
-      }
       for (const page of exam.pages) {
         const path = pagePath(page.number)
         if (page.image !== path || !(await bucket.exists(path)).data) return jsonResponse({ message: '原卷頁面尚未上傳。' }, 409)
@@ -863,6 +861,10 @@ Deno.serve(async (req) => {
         audience: groupAudience.target_participant_ids || null, answer_time: answerTime, exam, items,
       })
       if (error) throw error
+      if (!exam.collectOnly && items.some((item, index) => !exam.items[index].reviewOnly && originalExamNeedsAnswer(item))) {
+        EdgeRuntime.waitUntil(warmPublishedExamKeys(supabase, { session_id: sessionId, question_id: draftId }, exam)
+          .catch(error => console.warn('Original exam key preparation incomplete', errorDetail(error, 'key preparation failed'))))
+      }
       return jsonResponse({ question: data })
     }
 
