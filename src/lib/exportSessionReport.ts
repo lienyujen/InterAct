@@ -62,6 +62,8 @@ const quizItemTypeLabels = {
   multiple_choice: '選擇題',
   fill_blank: '填充題',
   short_answer: '簡答題',
+  ordering: '排序題',
+  matching: '配對題',
 }
 
 const exitTicketCategoryLabels = {
@@ -644,7 +646,7 @@ export async function exportSessionReport(data: SessionReportData, analysis: Ses
       questionNumber: questionNumber.get(attempt.question_id) || '',
       quizTitle: quiz?.title || '',
       participantName: attempt.participant_name,
-      status: attempt.status === 'graded' ? '已評分' : attempt.status === 'grading' ? '評分中' : '評分失敗',
+      status: quiz?.original_exam?.collectOnly ? '已收件' : attempt.status === 'graded' ? '已評分' : attempt.status === 'grading' ? '評分中' : '評分失敗',
       totalScore: attempt.total_score ?? '',
       maxScore: attempt.max_score,
       feedback: attempt.feedback?.zh_tw || attempt.feedback?.en || '',

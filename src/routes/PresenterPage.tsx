@@ -2389,6 +2389,7 @@ export function PresenterPage() {
           onDeleteSharedFile={deleteSharedFile}
           onRefreshResponses={refreshFileResponses}
           onCreateFileQuiz={createFileQuiz}
+          onOriginalExamPublished={showDispatchedQuestion}
           onShareFiles={shareFiles}
           onSetSharedFileDownload={setSharedFileDownload}
           onStartCollect={startFileCollect}

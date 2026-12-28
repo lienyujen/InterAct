@@ -7735,3 +7735,37 @@ label.group-dispatch-option { display: inline-flex; align-items: center; gap: .4
 .survey-matrix th[scope="row"] { text-align: left; }
 .survey-matrix td label { display: grid; min-height: 32px; place-items: center; cursor: pointer; }
 .survey-matrix input[type="radio"] { width: 1rem; height: 1rem; min-height: 0; margin: 0; padding: 0; }
+.original-exam-preview img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 8px auto;
+}
+
+.original-exam-preview fieldset {
+  min-width: 0;
+  margin-block: 12px;
+}
+
+.original-exam-preview fieldset label {
+  display: grid;
+  margin-block: 6px;
+}
+
+.original-exam-passage p,
+.original-exam-preview fieldset p {
+  white-space: pre-wrap;
+}
+
+.original-exam-figure {
+  position: relative;
+  width: min(100%, 520px);
+  margin-block: 8px;
+  overflow: hidden;
+}
+
+.original-exam-figure img {
+  position: absolute;
+  max-width: none;
+  height: auto;
+}

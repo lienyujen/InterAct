@@ -1,6 +1,9 @@
 import { hotspotAreas, hotspotHits, type HotspotArea } from '../_shared/hotspot-scoring.ts'
 import { callAiJson, corsHeaders, jsonResponse, errorDetail, geminiThinkingConfig, requestGemini } from '../_shared/ai.ts'
 import { generateCustomQuiz } from '../_shared/custom-quiz.ts'
+import { validateOriginalExam } from '../_shared/original-exam.ts'
+import { originalExamNeedsAnswer, validOriginalExamItems } from '../_shared/original-exam-draft.ts'
+import { suggestExamAnswers } from '../_shared/original-exam-answers.ts'
 import { inferChoiceQuestion, generateImageRegions, generateMatchingPairs, generateOrderingItems, generateRatingPrompt } from '../_shared/question-items.ts'
 import { claimWrittenGradeRetry, gradeWrittenAnswer, writtenGradeColumns, writtenGradeStatus } from '../_shared/written-assessment.ts'
 import { RATING_OPTIONS } from '../_shared/rating.ts'
@@ -378,7 +381,7 @@ Deno.serve(async (req) => {
     }
 
     let groupAudience: { target_participant_ids?: string[]; assignment_audience?: string[] } = {}
-    if (['create_question', 'create_custom_quiz', 'create_file_request'].includes(action) &&
+    if (['create_question', 'create_custom_quiz', 'create_file_request', 'publish_original_exam'].includes(action) &&
         input.targetParticipantIds !== undefined) {
       const targets = input.targetParticipantIds
       if (!Array.isArray(targets) || !targets.length || targets.length > 5000 || !targets.every(validUuid)) {
@@ -788,6 +791,72 @@ Deno.serve(async (req) => {
       })
     }
 
+    if (['get_original_exam_pdf', 'suggest_original_exam_answers', 'prepare_original_exam_page', 'publish_original_exam'].includes(action)) {
+      if (!validUuid(input.fileId)) return jsonResponse({ message: '檔案資料不正確。' }, 400)
+      const { data: file, error: fileError } = await supabase.from('shared_files').select('*')
+        .eq('id', input.fileId).eq('session_id', sessionId).maybeSingle()
+      if (fileError) throw fileError
+      if (!file || (file.mime_type !== 'application/pdf' && !/\.pdf$/i.test(file.name))) {
+        return jsonResponse({ message: '找不到原卷 PDF。' }, 404)
+      }
+      if (file.downloadable || file.storage_bucket !== 'interact-teacher-files') {
+        return jsonResponse({ message: '請重新上傳教師專用的 PDF，並保持「可下載」關閉，以免學生取得答案頁。' }, 400)
+      }
+      if (action === 'get_original_exam_pdf') return jsonResponse({ url: await teacherFileUrl(supabase, file) })
+      if (action === 'suggest_original_exam_answers') {
+        const tasks = input.items
+        if (!validOriginalExamItems(tasks) || tasks.length > 20 || !Array.isArray(input.placements)
+          || input.placements.length !== tasks.length || input.placements.some((placement: Record<string, unknown>) =>
+            !placement || typeof placement.number !== 'string' || !/^\d{1,3}$/.test(placement.number)
+            || typeof placement.originalNumber !== 'string' || !/^\d{0,3}$/.test(placement.originalNumber)
+            || typeof placement.passage !== 'string' || placement.passage.length > 20000)) {
+          return jsonResponse({ message: '原卷題目無法核對。' }, 400)
+        }
+        const url = await teacherFileUrl(supabase, file)
+        const answers = await suggestExamAnswers(url, tasks.map((item, index) => ({
+          ...item, number: input.placements[index].number, originalNumber: input.placements[index].originalNumber,
+          passage: input.placements[index].passage,
+        })), req.signal)
+        return jsonResponse({ answers })
+      }
+      const draftId = input.draftId
+      if (!validUuid(draftId)) return jsonResponse({ message: '原卷草稿資料不正確。' }, 400)
+      const bucket = supabase.storage.from('interact-screenshots')
+      const pagePath = (number: number) => `sessions/${sessionId}/screenshots/${draftId}/exam-${number}.jpg`
+      if (action === 'prepare_original_exam_page') {
+        if (!Number.isInteger(input.page) || input.page < 1 || input.page > 100) return jsonResponse({ message: '頁碼不正確。' }, 400)
+        const storagePath = pagePath(input.page)
+        if ((await bucket.exists(storagePath)).data) return jsonResponse({ storagePath, uploadToken: null })
+        const { data, error } = await bucket.createSignedUploadUrl(storagePath)
+        if (error) throw error
+        return jsonResponse({ storagePath, uploadToken: data.token })
+      }
+      const items = input.items
+      const title = typeof input.title === 'string' ? input.title.trim().slice(0, 200) : ''
+      const answerTime = timingSeconds(input.answerSeconds, 10_800)
+      const exam = validOriginalExamItems(items) ? validateOriginalExam(input.originalExam, items.length) : null
+      if (!exam || !title || answerTime === undefined || !validOriginalExamItems(items)
+        || items.some((item, index) => exam.items[index].handwriting && !['short_answer', 'fill_blank'].includes(item.type))) {
+        return jsonResponse({ message: '請核對原卷題目、版面、配分及作答時間。' }, 400)
+      }
+      if (items.some(originalExamNeedsAnswer) && input.collectOnly !== true) {
+        return jsonResponse({ message: '仍有題目的答案未確認。請補上答案，或選擇只收卷。' }, 400)
+      }
+      for (const page of exam.pages) {
+        const path = pagePath(page.number)
+        if (page.image !== path || !(await bucket.exists(path)).data) return jsonResponse({ message: '原卷頁面尚未上傳。' }, 409)
+        page.image = bucket.getPublicUrl(path).data.publicUrl
+      }
+      exam.items.forEach((item, index) => { item.pairPrompts = items[index].pair_prompts })
+      exam.collectOnly = input.collectOnly === true
+      const { data, error } = await supabase.rpc('publish_original_exam', {
+        target_session: sessionId, draft_id: draftId, draft_title: title,
+        audience: groupAudience.target_participant_ids || null, answer_time: answerTime, exam, items,
+      })
+      if (error) throw error
+      return jsonResponse({ question: data })
+    }
+
     if (action === 'create_custom_quiz') {
       const screenshotId = input.screenshotId
       const storagePath = typeof input.storagePath === 'string' ? input.storagePath : ''
@@ -1012,23 +1081,34 @@ Deno.serve(async (req) => {
         }
         return jsonResponse({ message: '找不到自訂測驗。' }, 404)
       }
-      const [{ data: items, error: itemError }, { data: attempts, error: attemptError }, { data: question, error: questionError }] = await Promise.all([
+      const [{ data: items, error: itemError }, attempts, { data: question, error: questionError }] = await Promise.all([
         supabase.from('quiz_items').select('*').eq('quiz_id', quiz.id).order('position'),
-        supabase.from('quiz_attempts').select('*').eq('quiz_id', quiz.id).order('submitted_at'),
+        readQuizResultPages((from, to) => supabase.from('quiz_attempts').select('*').eq('quiz_id', quiz.id)
+          .order('submitted_at').order('id').range(from, to)),
         supabase.from('questions').select('screenshot_id').eq('id', questionId).eq('session_id', sessionId).single(),
       ])
-      if (itemError || attemptError || questionError) throw itemError || attemptError || questionError
+      if (itemError || questionError) throw itemError || questionError
       const itemIds = (items || []).map((item) => item.id)
       const attemptIds = (attempts || []).map((attempt) => attempt.id)
-      const [{ data: keys, error: keyError }, { data: answers, error: answerError }, { data: screenshot, error: screenshotError }] = await Promise.all([
+      const [{ data: keys, error: keyError }, answers, { data: screenshot, error: screenshotError }] = await Promise.all([
         itemIds.length ? supabase.from('quiz_item_keys').select('*').in('item_id', itemIds) : Promise.resolve({ data: [], error: null }),
-        attemptIds.length ? supabase.from('quiz_item_answers').select('*').in('attempt_id', attemptIds) : Promise.resolve({ data: [], error: null }),
+        readQuizResultByIds(attemptIds, (ids, from, to) => supabase.from('quiz_item_answers').select('*')
+          .in('attempt_id', ids).order('id').range(from, to)),
         question.screenshot_id
           ? supabase.from('screenshots').select('*').eq('id', question.screenshot_id).maybeSingle()
           : Promise.resolve({ data: null, error: null }),
       ])
-      if (keyError || answerError || screenshotError) throw keyError || answerError || screenshotError
-      return jsonResponse({ quiz, items: items || [], attempts: attempts || [], answers: answers || [], keys: keys || [], screenshot: screenshot || null })
+      if (keyError || screenshotError) throw keyError || screenshotError
+      const images = (answers || []).flatMap(answer => typeof answer.image_path === 'string' ? [answer.image_path] : [])
+      const links = new Map<string, string>()
+      for (let index = 0; index < images.length; index += 100) {
+        const { data, error } = await supabase.storage.from('interact-exam-answers').createSignedUrls(images.slice(index, index + 100), 3600)
+        if (error) throw error
+        for (const row of data || []) if (row.path && row.signedUrl) links.set(row.path, row.signedUrl)
+      }
+      return jsonResponse({ quiz, items: items || [], attempts: attempts || [],
+        answers: (answers || []).map(answer => ({ ...answer, ...(answer.image_path ? { image_url: links.get(answer.image_path) || null } : {}) })),
+        keys: keys || [], screenshot: screenshot || null })
     }
 
     if (action === 'update_custom_quiz_key') {
@@ -2206,6 +2286,16 @@ Deno.serve(async (req) => {
       for (let index = 0; index < teacherPaths.length; index += 100) {
         const { error } = await supabase.storage.from('interact-teacher-files').remove(teacherPaths.slice(index, index + 100))
         if (error) throw error
+      }
+      for (const [bucket, prefix] of [
+        ['interact-exam-answers', `sessions/${sessionId}`],
+        ['interact-screenshots', `sessions/${sessionId}/screenshots`],
+      ]) {
+        const remainingPaths = await listStorageFiles(supabase, bucket, prefix)
+        for (let index = 0; index < remainingPaths.length; index += 100) {
+          const { error } = await supabase.storage.from(bucket).remove(remainingPaths.slice(index, index + 100))
+          if (error) throw error
+        }
       }
       const { data: deletedSession, error: deleteError } = await supabase
         .from('sessions')

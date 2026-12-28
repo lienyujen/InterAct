@@ -11,6 +11,10 @@ import { ANSWER_PRESETS } from '../lib/questionTiming'
 import { CustomQuizFields } from './CustomQuizFields'
 import type { CustomQuizSettings, QuizSourceMode } from '../lib/customQuiz'
 import type { FileResponse, Question, QuizRequestedType, SharedFile } from '../types'
+import { previewOriginalExam, publishOriginalExam } from '../lib/originalExamDispatch'
+import { getPresenterToken } from '../lib/presenterAuth'
+import { originalExamNeedsAnswer } from '../../supabase/functions/_shared/original-exam-draft'
+import type { OriginalExamPreview } from '../lib/originalExamParser'
 
 type Tab = 'share' | 'collect'
 
@@ -33,6 +37,7 @@ type Props = {
   onGradeUploads: (questionId: string) => Promise<void>
   gradingUploads: boolean
   onCreateFileQuiz: (fileId: string, settings: CustomQuizSettings, targetParticipantIds?: string[]) => Promise<void>
+  onOriginalExamPublished: (question: Question) => void
 }
 
 function formatSize(bytes: number) {
@@ -79,6 +84,7 @@ export function FileTransferModal({
   onGradeUploads,
   gradingUploads,
   onCreateFileQuiz,
+  onOriginalExamPublished,
 }: Props) {
   const [tab, setTab] = useState<Tab>('share')
   const [dragging, setDragging] = useState(false)
@@ -93,12 +99,45 @@ export function FileTransferModal({
   const [quizType, setQuizType] = useState<QuizRequestedType>('random')
   const [quizDirection, setQuizDirection] = useState('')
   const [quizSeconds, setQuizSeconds] = useState<number | null>(null)
+  const [exam, setExam] = useState<OriginalExamPreview | null>(null)
+  const [examAnswerFile, setExamAnswerFile] = useState<File | null>(null)
+  const [examBusy, setExamBusy] = useState(false)
+  const [examError, setExamError] = useState('')
+  const [examWarning, setExamWarning] = useState(false)
+  const [collectOnly, setCollectOnly] = useState(false)
 
   const [collectionTargets, setCollectionTargets] = useState<string[]>()
   const [quizTargets, setQuizTargets] = useState<string[]>()
+  const originalPdf = quizMode === 'exam' && (quizFile?.mime_type === 'application/pdf' || /\.pdf$/i.test(quizFile?.name || ''))
 
   useEffect(() => { if (tab !== 'collect' || collectQuestion?.status === 'active') setCollectionTargets(undefined) }, [tab, collectQuestion?.status])
   useEffect(() => { if (!quizFile) setQuizTargets(undefined) }, [quizFile])
+
+  async function handleOriginalExam(fileId: string) {
+    if (examBusy) return
+    setExamBusy(true)
+    setExamError('')
+    try {
+      const sessionId = groupRoster.sessionId
+      const token = getPresenterToken(sessionId)
+      if (!token) throw new Error('找不到教師權限，請重新加入場次。')
+      if (!exam) {
+        const preview = await previewOriginalExam(sessionId, token, fileId, examAnswerFile)
+        setExam(preview)
+        setExamWarning(preview.incompleteSuggestions)
+        setCollectOnly(preview.draft.items.some(originalExamNeedsAnswer))
+        if (quizSeconds === null) setQuizSeconds(preview.answerSeconds)
+        return
+      }
+      const result = await publishOriginalExam(sessionId, token, exam, quizSeconds, quizTargets, collectOnly)
+      if (!result?.question) throw new Error('原卷派送失敗。')
+      setQuizFile(null)
+      setExam(null)
+      onOriginalExamPublished(result.question)
+    } catch (caught) {
+      setExamError(caught instanceof Error ? caught.message : '原卷處理失敗。')
+    } finally { setExamBusy(false) }
+  }
 
   const collecting = collectQuestion?.status === 'active'
 
@@ -225,7 +264,7 @@ export function FileTransferModal({
                           className="ghost-button"
                           disabled={busy}
                           type="button"
-                          onClick={() => { setQuizFile(file); setQuizMode('generate'); setQuizCount('auto'); setQuizType('random'); setQuizDirection(''); setQuizSeconds(null) }}
+                          onClick={() => { setQuizFile(file); setQuizMode('generate'); setQuizCount('auto'); setQuizType('random'); setQuizDirection(''); setQuizSeconds(null); setExam(null); setExamAnswerFile(null); setExamError(''); setExamWarning(false) }}
                         >
                           <Sparkles size={15} />自訂測驗
                         </button>
@@ -373,6 +412,7 @@ export function FileTransferModal({
               const direction = quizDirection.trim()
               if ((quizMode === 'generate' && !direction) || quizTargets?.length === 0) return
               const file = quizFile
+              if (originalPdf) { void handleOriginalExam(file.id); return }
               setQuizFile(null)
               void guard(() => onCreateFileQuiz(file.id, { ...quizSettingsFrom(quizMode === 'generate' ? quizCount : 'auto', quizMode === 'generate' ? quizType : 'random', direction), sourceMode: quizMode, answerSeconds: quizSeconds }, quizTargets))
             }}
@@ -382,7 +422,7 @@ export function FileTransferModal({
             <GroupDispatchPicker roster={groupRoster} onChange={setQuizTargets} />
             <label>
               派送方式
-              <select value={quizMode} onChange={event => setQuizMode(event.target.value as QuizSourceMode)}>
+              <select value={quizMode} disabled={examBusy} onChange={event => { setQuizMode(event.target.value as QuizSourceMode); setExam(null); setExamError('') }}>
                 <option value="generate">依教材產生測驗</option>
                 <option value="exam">照原卷出題</option>
                 <option value="survey">不計分問卷或課後回饋</option>
@@ -395,19 +435,67 @@ export function FileTransferModal({
               onCountChange={setQuizCount}
               onDirectionChange={setQuizDirection}
               onTypeChange={setQuizType}
-            /> : (
+            /> : quizMode === 'survey' ? (
               <label>
                 出題方向（選填）
                 <textarea value={quizDirection} onChange={event => setQuizDirection(event.target.value)} maxLength={2000} />
               </label>
-            )}
-            <TimingRow label="作答時間" offLabel="不限時" presets={ANSWER_PRESETS} value={quizSeconds} onChange={setQuizSeconds} />
+            ) : originalPdf ? <>
+              <p className="muted">使用 PDF 原文與原題順序。請先預覽，確認答案、配分及電寫題型後再派送。</p>
+              {!exam && <label>另附答案 PDF（選填）
+                <input type="file" accept="application/pdf,.pdf" disabled={examBusy} onChange={event => setExamAnswerFile(event.target.files?.[0] || null)} />
+                {examAnswerFile && <small>{examAnswerFile.name}</small>}
+              </label>}
+            </> : null}
+            {examError && <p className="error" role="alert">{examError}</p>}
+            {exam && quizMode === 'exam' && <div className="original-exam-preview">
+              <label>測驗名稱
+                <input value={exam.draft.title} required maxLength={200} onChange={event => {
+                  const title = event.target.value
+                  setExam(current => current && { ...current, draft: { ...current.draft, title } })
+                }} />
+              </label>
+              {examWarning && <p className="muted">部分題型或答案未能取得 AI 建議，請在下方核對。</p>}
+              {!!exam.excludedPages.length && <p>已遮蔽或排除答案頁 {exam.excludedPages.join('、')}</p>}
+              <details><summary>查看學生可見的原卷頁面</summary>
+                {exam.layout.pages.map(page => <img key={page.number} src={page.image} alt={`原卷第 ${page.number} 頁`} loading="lazy" />)}
+              </details>
+              {exam.draft.items.map((item, index) => {
+                const position = exam.layout.items[index]
+                const updateItem = (change: Partial<typeof item>) => setExam(current => current && ({
+                  ...current, draft: { ...current.draft, items: current.draft.items.map((entry, at) => at === index ? { ...entry, ...change } : entry) },
+                }))
+                return <fieldset key={position.number}>
+                  <legend>第 {position.number} 題</legend>
+                  <p>{item.prompt_text}</p>
+                  {item.options.length > 0 && <p>{item.options.join('　')}</p>}
+                  <label>配分<input type="number" min=".01" step=".01" value={item.points}
+                    onChange={event => updateItem({ points: Number(event.target.value) })} /></label>
+                  {['short_answer', 'fill_blank'].includes(item.type) && <label>作答方式
+                    <select value={position.handwriting ? 'handwriting' : 'text'} onChange={event => {
+                      const handwriting = event.target.value === 'handwriting'
+                      setExam(current => current && ({ ...current, layout: { ...current.layout,
+                        items: current.layout.items.map((entry, at) => at === index ? { ...entry, handwriting } : entry) } }))
+                    }}><option value="text">文字輸入</option><option value="handwriting">電寫或拍照</option></select>
+                  </label>}
+                  <label>參考答案（每行一個，配對及排序依答案順序）<textarea value={item.accepted_answers.join('\n')}
+                    onChange={event => updateItem({ accepted_answers: event.target.value.split('\n') })} /></label>
+                  {['short_answer', 'fill_blank'].includes(item.type) && <label>評分準則<textarea value={item.rubric}
+                    onChange={event => updateItem({ rubric: event.target.value })} /></label>}
+                </fieldset>
+              })}
+              <label className="multi-select-setting"><input type="checkbox" checked={collectOnly} onChange={event => setCollectOnly(event.target.checked)} />只收卷，暫不自動評分</label>
+            </div>}
+            {originalPdf ? <label>作答時間（分鐘，留空不限時）
+              <input type="number" min="1" max="180" value={quizSeconds == null ? '' : quizSeconds / 60}
+                onChange={event => setQuizSeconds(event.target.value === '' ? null : Number(event.target.value) * 60)} />
+            </label> : <TimingRow label="作答時間" offLabel="不限時" presets={ANSWER_PRESETS} value={quizSeconds} onChange={setQuizSeconds} />}
             <div className="modal-actions">
-              <button className="ghost-button" type="button" onClick={() => setQuizFile(null)}>
+              <button className="ghost-button" disabled={examBusy} type="button" onClick={() => setQuizFile(null)}>
                 <X size={17} />取消
               </button>
-              <button disabled={busy || (quizMode === 'generate' && !quizDirection.trim()) || quizTargets?.length === 0} type="submit">
-                <Sparkles size={17} />AI 出題並派送
+              <button disabled={busy || examBusy || (quizMode === 'generate' && !quizDirection.trim()) || quizTargets?.length === 0} type="submit">
+                <Sparkles size={17} />{originalPdf ? examBusy ? '處理原卷中…' : exam ? '確認並派送原卷' : '預覽原卷' : 'AI 出題並派送'}
               </button>
             </div>
           </form>

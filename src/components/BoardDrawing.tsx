@@ -11,6 +11,8 @@ type Props = {
   // The capture the presenter sent, if they sent one. It starts underneath the
   // drawing, and the student can take it away and start on white paper.
   backgroundUrl: string | null
+  submitLabel?: string
+  onPendingChange?: (pending: boolean) => void
   onSubmit: (file: File) => Promise<void>
 }
 
@@ -68,7 +70,7 @@ function baseBox(mark: Mark, measure: CanvasRenderingContext2D): Box {
 
 
 
-export function BoardDrawing({ busy, locale, backgroundUrl, onSubmit }: Props) {
+export function BoardDrawing({ busy, locale, backgroundUrl, submitLabel, onPendingChange, onSubmit }: Props) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const importRequest = useRef(0)
@@ -503,6 +505,7 @@ export function BoardDrawing({ busy, locale, backgroundUrl, onSubmit }: Props) {
 
   const empty = marksRef.current.length === 0
   const hasSelection = selectedRef.current !== null
+  useEffect(() => { onPendingChange?.(!empty || importing) }, [empty, importing, onPendingChange])
 
   return (
     <div className="board-composer-body board-drawing" tabIndex={0} onPaste={(event) => {
@@ -642,7 +645,7 @@ export function BoardDrawing({ busy, locale, backgroundUrl, onSubmit }: Props) {
       </div>
 
       <button disabled={busy || importing || empty} type="button" onClick={() => void send()}>
-        {busy ? participantText(locale, 'boardUploading') : participantText(locale, 'boardPost')}
+        {busy ? participantText(locale, 'boardUploading') : submitLabel || participantText(locale, 'boardPost')}
       </button>
     </div>
   )

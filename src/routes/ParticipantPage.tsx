@@ -822,6 +822,23 @@ export function ParticipantPage() {
     }
   }
 
+  async function uploadQuizHandwriting(itemId: string, image: File) {
+    if (!participant || !participantToken || question?.type !== 'custom_quiz') throw new Error('找不到原卷作答權限。')
+    if (image.size > 5 * 1024 * 1024) throw new Error('手寫圖片超過 5 MB，請縮小照片後再試。')
+    const supabase = requireSupabase()
+    const { data, error } = await supabase.functions.invoke('participant-action', {
+      body: { action: 'prepare_quiz_handwriting', sessionId, participantId: participant.id, participantToken,
+        questionId: question.id, itemId, mimeType: image.type },
+    })
+    if (error || !data?.storagePath || !data?.uploadToken) {
+      throw new Error(error ? await participantFunctionMessage(error, '無法準備手寫圖片上傳。') : '無法準備手寫圖片上傳。')
+    }
+    const { error: uploadError } = await supabase.storage.from('interact-exam-answers')
+      .uploadToSignedUrl(data.storagePath, data.uploadToken, image, { contentType: image.type })
+    if (uploadError) throw new Error(uploadError.message || '手寫圖片上傳失敗。')
+    return String(data.storagePath)
+  }
+
   async function submitCustomQuiz(answers: QuizSubmission) {
     if (!participant || !participantToken || !question || question.type !== 'custom_quiz') return
     setQuizBusy(true)
@@ -1210,7 +1227,8 @@ export function ParticipantPage() {
         <img alt={participantText(locale, 'imageAlt')} className="participant-image" src={screenshot.public_url} />
       )}
       {question?.type === 'camera_poll' ? <CameraPollResult question={question} locale={locale} /> : question?.type === 'custom_quiz' ? (quizData?.quiz.question_id === question.id ? (
-        <ParticipantCustomQuiz key={question.id} question={question} data={quizData} busy={quizBusy} locale={locale} onRetry={retryCustomQuiz} onSubmit={submitCustomQuiz} />
+        <ParticipantCustomQuiz key={question.id} question={question} data={quizData} busy={quizBusy} locale={locale}
+          onRetry={retryCustomQuiz} onSubmit={submitCustomQuiz} onUploadHandwriting={uploadQuizHandwriting} />
       ) : (
         <section className="panel participant-question quiz-loading-panel" aria-live="polite">
           <h2>{locale === 'en' ? 'Custom quiz' : '自訂測驗'}</h2>

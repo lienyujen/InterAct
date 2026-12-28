@@ -42,16 +42,17 @@ export function QuizAnswerEditor({ showAnswers, busyItemId, draftAnswers, result
         const acceptedAnswers = acceptedAnswersFor(results, item.id)
         const stats = quizItemStats(results, item.id)
         const survey = results.quiz?.graded === false
+        const collectOnly = results.quiz?.original_exam?.collectOnly
         const responses = new Map(results.answers.filter(answer => answer.item_id === item.id).map(answer => [answer.attempt_id, answer]))
         return (
           <article className="presenter-quiz-review-item" key={item.id}>
             <div className="presenter-quiz-question-heading">
-              <span>{index + 1}</span>
+              <span>{results.quiz?.original_exam?.items[index]?.number || index + 1}</span>
               <strong>{item.prompt_text}</strong>
               {!survey && <small>{item.points} 分</small>}
             </div>
-            <p className="muted">{survey ? `已填答 ${responses.size} 人` : `已交 ${stats.submitted} 人`}{!survey && <> · 答對 {stats.correct} 人 · 答錯／未滿分 {stats.wrong.length} 人 · 待評 {stats.pending} 人 · 未作答 {stats.missing} 人</>}</p>
-            {stats.wrong.length > 0 && <details><summary>查看本題需補強學員（{stats.wrong.length} 人）</summary><ul>{stats.wrong.map(student =>
+            <p className="muted">{survey ? `已填答 ${responses.size} 人` : `已交 ${stats.submitted} 人`}{!survey && !collectOnly && <> · 答對 {stats.correct} 人 · 答錯／未滿分 {stats.wrong.length} 人 · 待評 {stats.pending} 人 · 未作答 {stats.missing} 人</>}</p>
+            {!collectOnly && stats.wrong.length > 0 && <details><summary>查看本題需補強學員（{stats.wrong.length} 人）</summary><ul>{stats.wrong.map(student =>
               <li key={student.id}>{anonymousEnabled ? student.anonymousName : student.name}</li>)}</ul></details>}
             {responses.size > 0 && (
               <details>
@@ -65,12 +66,13 @@ export function QuizAnswerEditor({ showAnswers, busyItemId, draftAnswers, result
                       surveyAnswerLines(item, response).join('\n') || response.answer_values?.join('、'),
                       response.answer_text,
                     ].filter(Boolean).join('\n')}</div>
+                    {response.image_url && <a href={response.image_url} target="_blank" rel="noreferrer">開啟手寫作答</a>}
                     {!survey && response.score !== null && <small>{response.score}/{item.points} 分</small>}
                   </li>
                 })}</ul>
               </details>
             )}
-            {survey ? null : item.type === 'multiple_choice' ? (
+            {survey || collectOnly ? null : item.type === 'multiple_choice' ? (
               <div className="presenter-quiz-options">
                 {item.options.map((option) => {
                   const selected = showAnswers && acceptedAnswers.includes(option)
@@ -147,6 +149,7 @@ export function CustomQuizResult({ anonymousEnabled, question, results, onlineCo
     return <section className="panel result-panel"><p className="muted">AI 正在出題中，請稍候...</p></section>
   }
   const survey = results.quiz.graded === false
+  const collectOnly = results.quiz.original_exam?.collectOnly
   const graded = results.attempts.filter((attempt) => attempt.status === 'graded')
   const grading = results.attempts.filter((attempt) => attempt.status === 'grading')
   const average = graded.length
@@ -205,12 +208,12 @@ export function CustomQuizResult({ anonymousEnabled, question, results, onlineCo
       {seconds !== null && <p className="muted">{seconds ? '剩餘 ' + formatSeconds(seconds) : '作答時間已結束'}</p>}
       <div className="quiz-result-stats">
         <div><strong>{results.items.length}</strong><span>題</span></div>
-        {!survey && <>
+        {!survey && !collectOnly && <>
           <div><strong>{average === null ? '—' : average.toFixed(1)}</strong><span>平均分數</span></div>
           <div><strong>{grading.length}</strong><span>評分中</span></div>
         </>}
       </div>
-      {!survey && <label className="show-answers-toggle">
+      {!survey && !collectOnly && <label className="show-answers-toggle">
         <input checked={showAnswers} type="checkbox" onChange={(event) => setShowAnswers(event.target.checked)} />
         顯示正確答案，若 AI 錯判答案請自行更正
       </label>}
@@ -220,7 +223,7 @@ export function CustomQuizResult({ anonymousEnabled, question, results, onlineCo
       <div className="quiz-attempt-list">
         {results.attempts.map((attempt, index) => (
           <article key={attempt.id}>
-            <div><strong>{anonymousEnabled ? `匿名學員 ${index + 1}` : attempt.participant_name}</strong><span>{survey ? '已送出' : attempt.status === 'graded' ? `${attempt.total_score}/${attempt.max_score}` : attempt.status === 'failed' ? '評分失敗' : '評分中'}</span></div>
+            <div><strong>{anonymousEnabled ? `匿名學員 ${index + 1}` : attempt.participant_name}</strong><span>{survey || collectOnly ? '已送出' : attempt.status === 'graded' ? `${attempt.total_score}/${attempt.max_score}` : attempt.status === 'failed' ? '評分失敗' : '評分中'}</span></div>
             {attempt.feedback?.zh_tw && <p>{attempt.feedback.zh_tw}</p>}
           </article>
         ))}

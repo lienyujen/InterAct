@@ -153,8 +153,8 @@ export type BoardReaction = {
   participant_id: string
   emoji: string
 }
-export type QuizItemType = 'multiple_choice' | 'fill_blank' | 'short_answer'
-export type QuizRequestedType = 'random' | QuizItemType
+export type QuizRequestedType = 'random' | 'multiple_choice' | 'fill_blank' | 'short_answer'
+export type QuizItemType = Exclude<QuizRequestedType, 'random'> | 'ordering' | 'matching'
 export type ExitTicketCategory = 'lesson_summary' | 'learning_assessment' | 'course_satisfaction' | 'student_question'
 export type ExitTicketResponseType = 'text' | 'rating'
 
@@ -416,6 +416,7 @@ export type SessionAnalysis = {
 }
 
 export type Quiz = {
+  original_exam?: import('../../supabase/functions/_shared/original-exam').OriginalExam | null
   graded?: boolean
   survey_description?: string | null
   id: string
@@ -467,6 +468,8 @@ export type QuizAttempt = {
 }
 
 export type QuizItemAnswer = {
+  image_path?: string | null
+  image_url?: string | null
   id: string
   attempt_id: string
   item_id: string

@@ -7,6 +7,7 @@ export const backendRevisions = [
   { revision: 4, functions: ['presenter-action'], schema: false, features: ['圖上點選加分更新', '錄音評分權重', '選擇題與投票截圖設定'] },
   { revision: 5, functions: ['presenter-action', 'participant-action'], schema: true, features: ['圖釘鎖定與釋放', '問卷其他選項填寫'] },
   { revision: 6, functions: ['presenter-action'], schema: false, features: ['完整載入問卷填答與自訂測驗成績'] },
+  { revision: 7, functions: ['presenter-action', 'participant-action'], schema: true, features: ['原卷預覽、題組及電寫作答'] },
 ]
 
 export const backendStatusSlug = 'backend-update-status'

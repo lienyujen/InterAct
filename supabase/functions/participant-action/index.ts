@@ -215,7 +215,7 @@ Deno.serve(async (req) => {
       return jsonResponse({ ok: true, participantState: updated })
     }
 
-    if (['get_custom_quiz', 'submit_custom_quiz', 'retry_custom_quiz_grading'].includes(action)) {
+    if (['get_custom_quiz', 'submit_custom_quiz', 'retry_custom_quiz_grading', 'prepare_quiz_handwriting'].includes(action)) {
       const participant = await verifyParticipant(supabase, sessionId, participantId, participantToken)
       if (!participant) return jsonResponse({ message: '學員權限失效，請重新掃描 QR Code 加入場次。' }, 403)
       const questionId = typeof input.questionId === 'string' ? input.questionId : ''
@@ -244,7 +244,11 @@ Deno.serve(async (req) => {
         if (attempt) {
           const { data, error } = await supabase.from('quiz_item_answers').select('*').eq('attempt_id', attempt.id)
           if (error) throw error
-          answers = data || []
+          answers = await Promise.all((data || []).map(async ({ image_path, ...answer }) => {
+            if (!image_path) return answer
+            const { data: signed } = await supabase.storage.from('interact-exam-answers').createSignedUrl(image_path, 3600)
+            return { ...answer, image_url: signed?.signedUrl || null }
+          }))
         }
         // Once the quiz is over, what the right answers were. A student who
         // is told a score and not what they should have written has been
@@ -266,14 +270,14 @@ Deno.serve(async (req) => {
       if (sessionError) throw sessionError
 
       if (action === 'retry_custom_quiz_grading') {
-        if (quiz.graded === false) return jsonResponse({ message: '這份問卷不計分。' }, 409)
+        if (quiz.graded === false || quiz.original_exam?.collectOnly) return jsonResponse({ message: '這份作答不會自動評分。' }, 409)
         const { data: attempt, error: attemptError } = await supabase.from('quiz_attempts')
           .update({ status: 'grading', error_message: null, graded_at: null })
           .eq('quiz_id', quiz.id).eq('participant_id', participantId).eq('status', 'failed')
           .select('*').maybeSingle()
         if (attemptError) throw attemptError
         if (!attempt) return jsonResponse({ message: '目前沒有可重新評分的作答。' }, 409)
-        EdgeRuntime.waitUntil(gradeCustomQuizAttempt(attempt.id))
+        EdgeRuntime.waitUntil(gradeCustomQuizAttempt(attempt.id, quiz.original_exam || undefined))
         return jsonResponse({ attempt })
       }
 
@@ -283,6 +287,25 @@ Deno.serve(async (req) => {
       if (question.answer_seconds && question.started_at && Date.now() > Date.parse(question.started_at) + (question.answer_seconds + 3) * 1000) {
         return jsonResponse({ message: '作答時間已結束。' }, 409)
       }
+      const handwritingPrefix = (itemId: string) => `sessions/${sessionId}/${quiz.id}/${participantId}/${itemId}/`
+      if (action === 'prepare_quiz_handwriting') {
+        const { data: item, error: lookupError } = await supabase.from('quiz_items').select('id,position')
+          .eq('quiz_id', quiz.id).eq('id', validUuid(input.itemId) ? input.itemId : quiz.id).maybeSingle()
+        if (lookupError) throw lookupError
+        if (!item || !quiz.original_exam?.items?.[item.position - 1]?.handwriting) {
+          return jsonResponse({ message: '這一題未開啟手寫作答。' }, 400)
+        }
+        const { data: submitted, error } = await supabase.from('quiz_attempts').select('id')
+          .eq('quiz_id', quiz.id).eq('participant_id', participantId).maybeSingle()
+        if (error) throw error
+        if (submitted) return jsonResponse({ message: '測驗已交卷。' }, 409)
+        const extension = input.mimeType === 'image/jpeg' ? 'jpg' : input.mimeType === 'image/png' ? 'png' : input.mimeType === 'image/webp' ? 'webp' : ''
+        if (!extension) return jsonResponse({ message: '請使用 JPG、PNG 或 WebP 手寫圖片。' }, 400)
+        const storagePath = handwritingPrefix(item.id) + crypto.randomUUID() + '.' + extension
+        const { data, error: uploadError } = await supabase.storage.from('interact-exam-answers').createSignedUploadUrl(storagePath)
+        if (uploadError) throw uploadError
+        return jsonResponse({ storagePath, uploadToken: data.token })
+      }
       const submittedAnswers = Array.isArray(input.answers) ? input.answers : []
       const { data: items, error: itemError } = await supabase.from('quiz_items').select('*')
         .eq('quiz_id', quiz.id).order('position')
@@ -290,7 +313,7 @@ Deno.serve(async (req) => {
       if (!items?.length || submittedAnswers.length !== items.length) {
         return jsonResponse({ message: '請完成所有題目後再送出。' }, 400)
       }
-      const submittedByItem = new Map<string, { answerText: string; answerValues: string[]; matrixValues: string[] }>()
+      const submittedByItem = new Map<string, { answerText: string; answerValues: string[]; matrixValues: string[]; imagePath: string }>()
       for (const raw of submittedAnswers) {
         if (!raw || typeof raw !== 'object') return jsonResponse({ message: '作答資料格式不正確。' }, 400)
         const answer = raw as Record<string, unknown>
@@ -303,13 +326,37 @@ Deno.serve(async (req) => {
         const matrixValues = Array.isArray(answer.matrixValues)
           ? answer.matrixValues.slice(0, 31).map(value => typeof value === 'string' ? value.trim() : '')
           : []
-        submittedByItem.set(itemId, { answerText, answerValues, matrixValues })
+        submittedByItem.set(itemId, { answerText, answerValues, matrixValues, imagePath: typeof answer.imagePath === 'string' ? answer.imagePath : '' })
       }
       const attemptId = crypto.randomUUID()
-      const responses: Array<{ attempt_id: string; item_id: string; answer_text: string | null; answer_values: string[] | null }> = []
+      const responses: Array<{ attempt_id: string; item_id: string; answer_text: string | null; answer_values: string[] | null; image_path?: string }> = []
       for (const item of items) {
         const submitted = submittedByItem.get(item.id)
         if (!submitted) return jsonResponse({ message: '作答題目不完整。' }, 400)
+        if (quiz.original_exam) {
+          const layout = quiz.original_exam.items[item.position - 1]
+          const imagePath = submitted.imagePath
+          if (imagePath) {
+            const prefix = handwritingPrefix(item.id)
+            if (!layout?.handwriting || !imagePath.startsWith(prefix)
+              || !/^[a-f\d-]{36}\.(jpg|png|webp)$/i.test(imagePath.slice(prefix.length))
+              || !(await supabase.storage.from('interact-exam-answers').exists(imagePath)).data) {
+              return jsonResponse({ message: `第 ${layout?.number || item.position} 題的手寫圖片未上傳成功。` }, 400)
+            }
+          }
+          const selection = ['multiple_choice', 'matching', 'ordering'].includes(item.type)
+          const values = submitted.answerValues
+          if (selection && (values.some(value => !item.options.includes(value))
+            || (item.type === 'multiple_choice' && !item.allow_multiple && values.length > 1)
+            || (item.type !== 'multiple_choice' && values.length > 0 && values.length !== item.options.length))) {
+            return jsonResponse({ message: `第 ${layout?.number || item.position} 題的選項不正確。` }, 400)
+          }
+          responses.push({
+            attempt_id: attemptId, item_id: item.id, answer_text: selection || layout?.handwriting ? null : submitted.answerText || null,
+            answer_values: selection ? values : null, ...(imagePath && { image_path: imagePath }),
+          })
+          continue
+        }
         const surveyDetails = quiz.graded === false ? item.survey_details : null
         const matrixRows: string[] = surveyDetails?.matrix_rows || []
         const choice = item.type === 'multiple_choice'
@@ -336,6 +383,17 @@ Deno.serve(async (req) => {
         })
       }
 
+      if (quiz.original_exam) {
+        const { data: attempt, error } = await supabase.rpc('submit_original_exam', {
+          target_session: sessionId, target_question: questionId, target_quiz: quiz.id, actor: participantId,
+          actor_name: participant.name, attempt_id: attemptId, responses,
+        })
+        if (error?.code === '23505') return jsonResponse({ message: '這份測驗已經送出，不能修改答案。' }, 409)
+        if (error?.code === 'P0001') return jsonResponse({ message: error.message }, 409)
+        if (error) throw error
+        if (attempt.status === 'grading') EdgeRuntime.waitUntil(gradeCustomQuizAttempt(attempt.id, quiz.original_exam))
+        return jsonResponse({ attempt })
+      }
       if (quiz.graded === false) {
         const { data: attempt, error } = await supabase.rpc('submit_classroom_survey', {
           target_session: sessionId, target_question: questionId, target_quiz: quiz.id,
